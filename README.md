@@ -51,7 +51,7 @@ For unattended plans, `roles.fallback` takes over only after a provider limit; a
 | `/ff:build` | `$ff:build` | `/ff-build` | Implements, verifies, and closes out. |
 | `/ff:review` | `$ff:review` | `/ff-review` | Reviews a change for real loss, with bounded rounds. |
 | `/ff:auto` | `$ff:auto` | `/ff-auto` | Runs a whole plan unattended. |
-| `/ff:design` | `$ff:design` | `/ff-design` | Sets a visual direction and builds the project's design system. |
+| `/ff:design` | `$ff:design` | `/ff-design` | Builds several comps, picks one by side-by-side review, refines it, then records the design system. |
 | `/ff:council` | `$ff:council` | `/ff-council` | Asks several model families about a hard decision. |
 | `/ff:init` | `$ff:init` | `/ff-init` | Prepares a project: folders and the rules-file sections, previewed first. |
 | `/ff:cleanup` | `$ff:cleanup` | `/ff-cleanup` | Removes merged worktrees and branches and expired records; lists the rest for you. |

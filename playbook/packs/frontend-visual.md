@@ -29,14 +29,15 @@ If the project has its own UI skill or design rules, they come first. A product 
 
 ## Judge the look
 
-Judge against the product's own bar: the intent, direction, and target in DESIGN.md. Without one, use the request and the existing product.
+Judge against the product's own standard: the Intent, Concept, and Bar in DESIGN.md. Without one, use the request and the existing product.
 
-- Report safety and quality separately. Safety is what is broken: overflow, unreadable text, contrast, missing states, focus. Quality is whether it meets the target. Safe but generic, below what DESIGN.md asks for, is a finding, not a pass.
+- Report safety and quality separately. Safety is what is broken: overflow, unreadable text, contrast, missing states, focus. Quality is whether it meets the bar. Safe but generic, below what DESIGN.md asks for, is a finding, not a pass.
 - For each value DESIGN.md fixes, such as type sizes at each width, colors, spacing, and breakpoints, mark it same or drifted. Drift without a reason is a finding.
-- Compare against what you are replacing or what was chosen: before and after, the chosen sample, or the named reference.
+- Compare against what you are replacing or what was chosen: before and after, the final comp, or the named reference.
 - For game screens, check HUD legibility at play speed, contrast against the moving background, the safe area on the smallest target screen, which state wins when several show at once, and how much the player must read mid-action.
-- Do not invent problems to fill a list. If it meets the target, say so. Mark taste preferences as suggestions, not defects.
-- If one detail would lift it most, name it as a suggestion.
+- Do not invent problems to fill a list. If it meets the bar, say so. Mark taste preferences as suggestions, not defects.
+- When you are building the design, fix the gaps against the bar before delivering; the `design` skill's refinement rounds say how. When you are reviewing someone else's work, report them, and name the one detail that would lift it most.
+- Judge by comparison: put the screens next to the final comp, the bar, or reference screenshots. A lone screenshot looks better to its author than it is.
 
 Capture what you judged: the same screens before and after, light and dark when the product has both, and a short recording when it moves.
 
