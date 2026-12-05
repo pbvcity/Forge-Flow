@@ -13,6 +13,7 @@ import { planPath, planningFile } from './paths.mjs';
 import { laneRecord } from './lanes.mjs';
 import { openRunTemp } from './runtemp.mjs';
 import { modelRejectedNote } from './codexmodels.mjs';
+import { boardCounts, boardInfo } from './board.mjs';
 
 export const runExcludes = ['**/.ff/runs/', '**/.ff/run.lock', '**/.ff/reviews/', '**/.ff/stop-request'];
 export const newId = () => `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
@@ -54,6 +55,15 @@ export function decisionLines(cwd) {
   const open = openDecisions(cwd);
   if (!open.length) return [];
   return [`Business decisions: ${open.length} open — confirm these before going live.`, ...open.map(item => `- [ ] ${item}`)];
+}
+
+// Only a project with a board or a non-empty queue gets the line; a read error stays silent like the cleanup hint.
+function boardLine(cwd) {
+  try {
+    const info = boardInfo(cwd), counts = boardCounts(cwd);
+    if (!info && !counts.pending && !counts.replies) return '';
+    return `Board: ${info ? info.url : 'none yet (create one with /ff:board in a Claude Code session)'}; ${counts.pending} unsent ${counts.pending === 1 ? 'card' : 'cards'}, ${counts.replies} ${counts.replies === 1 ? 'reply' : 'replies'} to handle`;
+  } catch { return ''; }
 }
 
 function elapsed(since) {
@@ -116,6 +126,8 @@ export async function status(cwd = process.cwd(), args = []) {
   for (const note of plan?.notes ?? []) console.log(note);
   if (run?.kind === 'plan' && existsSync(join(cwd, '.ff/runs', run.id, 'summary.md'))) console.log(`Report: ${join('.ff/runs', run.id, 'summary.md')}`);
   for (const line of decisionLines(cwd)) console.log(line);
+  const board = boardLine(cwd);
+  if (board) console.log(board);
   // Offline cleanup hint; any failure stays silent so status keeps its output and exit code.
   try {
     const { cleanupHint } = await import('./cleanup.mjs');

@@ -1,0 +1,1154 @@
+<title>__FF_PROJECT__ board</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="ff-board-version" content="7">
+<style>
+/* Layout: zones are panels side by side across the canvas on wide screens (Blocking first and widest);
+   below 720px a tab bar switches between them. Card detail opens as a side drawer, full screen on phones.
+   Visual language: cool gray canvas, white surfaces, one blue accent, small radii, hairline borders,
+   pill buttons; orange only for warnings. */
+:root {
+  color-scheme: light;
+  --bg-primary: #f6f7f9; --bg-secondary: #eff1f4; --bg-tertiary: #e6e9ee;
+  --surface: #ffffff; --surface-sunken: #f6f7f9; --surface-raised: #ffffff; --sheet: #ffffff;
+  --panel: #eff1f4; --card: #ffffff; --chip: #e6e9ee; --count: #e6e9ee;
+  --overlay: rgba(20, 26, 38, 0.28);
+  --hover: #f6f7f9; --hover-control: #eff1f4; --press: #e6e9ee; --fill-strong: #d5d9e0; --field: #ffffff; --fill-disabled: #eff1f4;
+  --border-subtle: #e6e9ee; --border: #d5d9e0; --border-control: #7f8694;
+  --text-primary: #14171c; --text-secondary: #5b626e; --text-tertiary: #636a76; --text-disabled: #a2a8b2; --text-on-primary: #ffffff;
+  --primary: #2164f3; --primary-hover: #1357e5; --primary-active: #0b4bd2; --link: #1d57d3;
+  --primary-light: #e9f0fe; --primary-light-2: #d9e6fd; --focus-ring: #2164f3; --focus-halo: rgba(33, 100, 243, 0.14);
+  --primary-line-a: #236df0; --primary-line-m: #3163f3; --primary-line-b: #3d59f6;
+  --seg-track: #e6e9ee; --thumb: #ffffff;
+  --success: #0b7a4b; --success-light: #e4f4ec;
+  --warning: #b84e08; --warning-fill: #f5860f; --warning-light: #feefdd;
+  --error: #c4213a; --error-light: #fceaec; --neutral-soft: #e6e9ee;
+  --teal: #0e9aa0; --indigo: #7c5ce6;
+  --shadow-sm: 0 0 0 0.5px rgba(24, 36, 60, 0.1), 0 1px 2px rgba(24, 36, 60, 0.04), 0 2px 6px rgba(24, 36, 60, 0.03);
+  --shadow-lg: 0 0 0 0.5px rgba(24, 36, 60, 0.08), 0 6px 12px -2px rgba(24, 36, 60, 0.06), 0 24px 48px -12px rgba(24, 36, 60, 0.18);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg-primary: #0e1115; --bg-secondary: #171a20; --bg-tertiary: #101318;
+  --surface: #1e2229; --surface-sunken: #23272f; --surface-raised: #272c35; --sheet: #14171c;
+  --panel: #1e2229; --card: #272c35; --chip: #2f3540; --count: #2f3540;
+  --overlay: rgba(4, 6, 10, 0.6);
+  --hover: #282d36; --hover-control: #282d36; --press: #2f3540; --fill-strong: #2f3540; --field: #191c22; --fill-disabled: #252a32;
+  --border-subtle: #262a32; --border: #363c47; --border-control: #737b89;
+  --text-primary: #edeff3; --text-secondary: #a6adb9; --text-tertiary: #969eab; --text-disabled: #5f6673; --text-on-primary: #ffffff;
+  --primary: #286af6; --primary-hover: #2062ef; --primary-active: #175ae9; --link: #86b6ff;
+  --primary-light: #1a2c4a; --primary-light-2: #21385e; --focus-ring: #86b6ff; --focus-halo: rgba(120, 170, 255, 0.18);
+  --primary-line-a: #3075f2; --primary-line-m: #386bf5; --primary-line-b: #415ff8;
+  --seg-track: #171a20; --thumb: #373d49;
+  --success: #5acb94; --success-light: #14301f;
+  --warning: #ffb26b; --warning-fill: #ff9d3d; --warning-light: #3a2410;
+  --error: #ff8a97; --error-light: #3b1a20; --neutral-soft: #2a2f38;
+  --teal: #1da39e; --indigo: #a48bfa;
+  --shadow-sm: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --shadow-lg: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 24px 48px -12px rgba(0, 0, 0, 0.65);
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-primary: #0e1115; --bg-secondary: #171a20; --bg-tertiary: #101318;
+  --surface: #1e2229; --surface-sunken: #23272f; --surface-raised: #272c35; --sheet: #14171c;
+  --panel: #1e2229; --card: #272c35; --chip: #2f3540; --count: #2f3540;
+  --overlay: rgba(4, 6, 10, 0.6);
+  --hover: #282d36; --hover-control: #282d36; --press: #2f3540; --fill-strong: #2f3540; --field: #191c22; --fill-disabled: #252a32;
+  --border-subtle: #262a32; --border: #363c47; --border-control: #737b89;
+  --text-primary: #edeff3; --text-secondary: #a6adb9; --text-tertiary: #969eab; --text-disabled: #5f6673; --text-on-primary: #ffffff;
+  --primary: #286af6; --primary-hover: #2062ef; --primary-active: #175ae9; --link: #86b6ff;
+  --primary-light: #1a2c4a; --primary-light-2: #21385e; --focus-ring: #86b6ff; --focus-halo: rgba(120, 170, 255, 0.18);
+  --primary-line-a: #3075f2; --primary-line-m: #386bf5; --primary-line-b: #415ff8;
+  --seg-track: #171a20; --thumb: #373d49;
+  --success: #5acb94; --success-light: #14301f;
+  --warning: #ffb26b; --warning-fill: #ff9d3d; --warning-light: #3a2410;
+  --error: #ff8a97; --error-light: #3b1a20; --neutral-soft: #2a2f38;
+  --teal: #1da39e; --indigo: #a48bfa;
+  --shadow-sm: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --shadow-lg: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 24px 48px -12px rgba(0, 0, 0, 0.65);
+}
+:root {
+  --font-ui: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
+  --fs-xs: 12px; --lh-xs: 16px; --fs-sm: 13px; --lh-sm: 20px; --fs-base: 14px; --lh-base: 20px; --fs-md: 15px; --lh-md: 22px;
+  --fs-lg: 16px; --lh-lg: 24px; --fs-2xl: 20px; --lh-2xl: 28px; --fs-3xl: 24px; --lh-3xl: 32px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600;
+  --tracking-heading: -0.015em; --tracking-title: -0.01em; --tracking-body: -0.003em;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 18px; --radius-full: 999px;
+  --space-0-5: 2px; --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+  --space-tray: 6px;
+  --height-xs: 24px; --height-sm: 28px; --height-md: 32px; --height-lg: 40px; --touch-min: 44px;
+  --hairline: 0.5px; --state-border: 1px;
+  --duration-fast: 100ms; --duration-base: 150ms; --duration-slow: 200ms; --duration-slower: 280ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --press-scale: 0.97;
+}
+@media (max-resolution: 1.49dppx) { :root { --hairline: 1px; } }
+@media (prefers-reduced-motion: reduce) { :root { --duration-fast: 0ms; --duration-base: 0ms; --duration-slow: 0ms; --duration-slower: 0ms; --press-scale: 1; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg-primary); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--fs-base); line-height: 1.5; letter-spacing: var(--tracking-body); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+h1, h2, p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+:focus-visible { outline: var(--state-border) solid var(--focus-ring); outline-offset: 1px; box-shadow: 0 0 0 4px var(--focus-halo); }
+::selection { background: var(--primary-light-2); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Page frame: 16px gutters on phones, 32px on wide screens, notches respected. */
+.wrap { max-width: 2400px; margin: 0 auto; padding-block: var(--space-4) var(--space-10); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: var(--space-4); min-width: 0; }
+@media (min-width: 1024px) { .wrap { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); padding-top: var(--space-6); gap: var(--space-5); } }
+
+header.top { display: grid; gap: var(--space-3); min-width: 0; }
+.title-row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3) var(--space-6); flex-wrap: wrap; }
+h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-heading); text-wrap: balance; overflow-wrap: anywhere; }
+@media (min-width: 1024px) { header.top h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); } }
+.tally { display: flex; gap: var(--space-5); flex-wrap: wrap; }
+.stat { display: grid; gap: 0; }
+.stat b { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; letter-spacing: var(--tracking-heading); }
+.stat.hot b { color: var(--error); }
+.stat span { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-tertiary); }
+
+.notice { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--neutral-soft); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.notice::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--text-tertiary); }
+.notice.warn { background: var(--warning-light); }
+.notice.warn::before { background: var(--warning-fill); }
+
+.chips { display: flex; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
+.chip { position: relative; display: inline-flex; align-items: center; height: var(--height-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full); background: var(--chip); color: var(--text-secondary); font-size: var(--fs-sm); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer; transition: background-color var(--duration-base) var(--ease-in-out), color var(--duration-base) var(--ease-in-out), transform var(--duration-fast) var(--ease-out); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chip[aria-pressed="true"], .chip[aria-selected="true"] { background: var(--primary-light); color: var(--link); }
+.chip:active { transform: scale(var(--press-scale)); }
+
+/* Header right side: the tally, then the language switch (a small two-way segmented control). */
+.top-actions { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+.lang { display: inline-flex; padding: var(--space-0-5); border-radius: var(--radius-full); background: var(--seg-track); }
+.lang button { position: relative; height: var(--height-xs); min-width: 36px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-medium); cursor: pointer; transition: background-color var(--duration-base) var(--ease-in-out), color var(--duration-base) var(--ease-in-out); }
+.lang button[aria-pressed="true"] { background: var(--thumb); color: var(--text-primary); box-shadow: var(--shadow-sm); }
+@media (hover: hover) { .lang button:hover:not([aria-pressed="true"]) { color: var(--text-primary); } }
+@media (pointer: coarse) { .lang button::after { content: ""; position: absolute; inset: calc((100% - var(--touch-min)) / 2) 0; } }
+
+/* Progress strip: one card above the zones (above the tab bar on phones); hidden when there is no progress document. */
+.progress { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--card); box-shadow: 0 0 0 var(--hairline) var(--border); min-width: 0; }
+.progress-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); min-width: 0; }
+.goal { flex: 1 1 280px; display: grid; gap: var(--space-0-5); min-width: 0; }
+.goal b { font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); overflow-wrap: anywhere; }
+.goal span { color: var(--text-tertiary); font-size: var(--fs-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
+.figures { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); }
+.figure { display: grid; gap: var(--space-0-5); }
+.figure b { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.figure b.warn { color: var(--warning); }
+.figure > span { color: var(--text-tertiary); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
+.figure.tasks { min-width: 140px; }
+.bar { height: 4px; border-radius: 2px; background: var(--bg-tertiary); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(95deg, var(--primary-line-a), var(--primary-line-m), var(--primary-line-b)); }
+.next { display: grid; gap: var(--space-1); padding-top: var(--space-3); box-shadow: inset 0 var(--hairline) 0 var(--border-subtle); min-width: 0; }
+.next-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.next-head span { color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-medium); }
+.next ol { display: grid; gap: var(--space-1) var(--space-6); grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; padding: 0 0 0 var(--space-5); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.next li { overflow-wrap: anywhere; min-width: 0; }
+.next li::marker { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.next ol.one { grid-template-columns: minmax(0, 1fr); }
+.next ol.one li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.link-btn { position: relative; padding: 0; border: 0; background: none; color: var(--link); font-size: var(--fs-xs); font-weight: var(--fw-medium); cursor: pointer; }
+@media (pointer: coarse) { .link-btn::after { content: ""; position: absolute; inset: calc((100% - var(--touch-min)) / 2) -8px; } }
+.figure .tag { justify-self: start; }
+.next ol.one li { list-style-position: inside; }
+/* Phones: figures read as short inline phrases, tasks first with the bar under them. */
+@media (max-width: 719.98px) {
+  .progress-row { gap: var(--space-3); }
+  .figures { gap: var(--space-2) var(--space-4); }
+  .figure { display: flex; align-items: center; gap: var(--space-1-5); }
+  .figure b { font-size: var(--fs-base); line-height: var(--lh-base); }
+  .figure > span { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-secondary); }
+  .figure.tasks { flex: 1 1 100%; flex-wrap: wrap; }
+  .figure.tasks .bar { order: 3; flex: 1 1 100%; }
+}
+
+/* Tab bar: phones only. Five cells sized by their labels in a hairline frame, count above a short label; sticky at the top. */
+.tabs-bar { position: sticky; top: 0; z-index: 5; margin-inline: calc(var(--space-4) * -1); padding: var(--space-2) var(--space-4); background: var(--bg-primary); }
+.tabs { display: flex; gap: var(--space-0-5); padding: calc(var(--space-1) - var(--hairline)); border: var(--hairline) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.tab { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-width: 0; height: 52px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-tertiary); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--duration-base) var(--ease-in-out), color var(--duration-base) var(--ease-in-out); }
+.tab .tab-count { color: var(--text-primary); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.tab .tab-count.hot { color: var(--error); }
+.tab .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.tab:active { background: var(--press); }
+.tab[aria-selected="true"] { background: var(--primary-light); color: var(--link); font-weight: var(--fw-medium); }
+.tab[aria-selected="true"] .tab-count:not(.hot) { color: var(--link); }
+.tab:focus-visible { outline-offset: -1px; }
+
+.count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 var(--space-1-5); border-radius: var(--radius-full); background: var(--count); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
+.count.hot { background: var(--error-light); color: var(--error); }
+
+/* The board: one panel per zone. Narrow screens show one at a time; wider screens lay them out side by side. */
+.board { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); align-items: stretch; min-width: 0; }
+.panel { display: flex; flex-direction: column; min-width: 0; gap: 0; }
+.panel-head { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
+.panel-head h2 { font-size: var(--fs-base); line-height: var(--lh-md); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--zc); }
+.hint { padding: 0 var(--space-3) var(--space-2); color: var(--text-tertiary); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.list { display: grid; gap: var(--space-tray); align-content: start; }
+.empty { padding: var(--space-6) var(--space-3); color: var(--text-tertiary); font-size: var(--fs-sm); text-align: center; }
+.empty.all { border-radius: var(--radius-lg); background: var(--panel); }
+
+@media (max-width: 719.98px) {
+  .panel-head { display: none; }
+  .hint { padding: var(--space-1) 0 var(--space-3); }
+}
+@media (min-width: 720px) {
+  .panel { padding: var(--space-tray); border-radius: var(--radius-xl); background: var(--panel); min-height: 200px; }
+  .panel.hot { background: var(--error-light); box-shadow: inset 0 0 0 var(--state-border) color-mix(in srgb, var(--error) 24%, transparent); }
+  .panel.hot .panel-head h2 { color: var(--error); }
+  .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel.z-handled { grid-column: 1 / -1; }
+  .panel.z-handled .list { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+}
+@media (min-width: 1024px) {
+  .board { grid-template-columns: minmax(0, 1.25fr) repeat(2, minmax(0, 1fr)); }
+  .panel.z-broadcast { grid-column: span 2; }
+  .panel.z-handled { grid-column: auto; }
+  .panel { min-height: 320px; }
+}
+@media (min-width: 1280px) {
+  .board { grid-template-columns: minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)); }
+  .panel.z-broadcast { grid-column: auto; }
+  .panel.z-handled { grid-column: 1 / -1; min-height: 0; }
+  .panel { min-height: 420px; }
+}
+@media (min-width: 1680px) {
+  .board { grid-template-columns: minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)) minmax(0, 0.85fr); }
+  .panel.z-handled { grid-column: auto; min-height: 420px; }
+}
+
+/* Cards: white sheets with a hairline edge on the gray panel; the whole card opens the detail. */
+.card { position: relative; display: grid; gap: var(--space-1-5); width: 100%; min-width: 0; padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-lg); background: var(--card); box-shadow: 0 0 0 var(--hairline) var(--border); color: inherit; text-align: left; cursor: pointer; transition: box-shadow var(--duration-base) var(--ease-in-out), transform var(--duration-fast) var(--ease-out); }
+.card:active { transform: scale(0.99); }
+.card:focus-visible { outline-offset: 1px; }
+@media (hover: hover) { .card:hover { box-shadow: 0 0 0 var(--hairline) var(--border-control); } }
+.card.quiet .title, .card.quiet .preview { color: var(--text-secondary); }
+.card.quiet { box-shadow: 0 0 0 var(--hairline) var(--border-subtle); }
+.card.quiet .title { font-weight: var(--fw-regular); }
+/* Divider between cards waiting for the user and answered ones waiting for the agent. */
+.split { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); width: 100%; margin: var(--space-3) 0 var(--space-1); padding: var(--space-3) 0 0; border: 0; border-top: var(--state-border) solid var(--border); border-radius: 0; background: none; color: var(--text-tertiary); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-medium); text-align: left; cursor: pointer; }
+.split:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.split .chev { flex: none; display: inline-block; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--duration-base) var(--ease-in-out); }
+@media (hover: hover) { .split:hover { color: var(--text-primary); } }
+/* "View all" under a list: a quiet pill. */
+.more { grid-column: 1 / -1; justify-self: center; height: var(--height-sm); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: var(--fw-medium); cursor: pointer; }
+.more:active { background: var(--press); }
+@media (hover: hover) { .more:hover { background: var(--hover-control); color: var(--text-primary); } }
+@media (pointer: coarse) { .more { height: var(--height-lg); } }
+.card-top { display: flex; gap: var(--space-2); align-items: flex-start; justify-content: space-between; min-width: 0; }
+.card .title { font-weight: var(--fw-medium); letter-spacing: var(--tracking-title); overflow-wrap: anywhere; min-width: 0; }
+.preview { color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.meta { display: flex; gap: var(--space-1) var(--space-3); flex-wrap: wrap; align-items: center; color: var(--text-tertiary); font-size: var(--fs-xs); line-height: var(--lh-xs); font-variant-numeric: tabular-nums; min-width: 0; }
+.meta > span { overflow-wrap: anywhere; min-width: 0; }
+.meta .over { color: var(--warning); font-weight: var(--fw-medium); }
+.zone-name { display: inline-flex; align-items: center; gap: var(--space-1); }
+.zone-name::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--zc); }
+
+/* Status tags: tinted pill with a dot; the word carries the meaning, the color only repeats it. */
+.tag { --tg: var(--text-secondary); --tb: var(--neutral-soft); display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 22px; padding: 0 calc(var(--space-2) - var(--hairline)); border: var(--hairline) solid color-mix(in srgb, var(--tg) 24%, transparent); border-radius: var(--radius-full); background: var(--tb); color: var(--tg); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.t-error { --tg: var(--error); --tb: var(--error-light); }
+.tag.t-info { --tg: var(--link); --tb: var(--primary-light); }
+.tag.t-success { --tg: var(--success); --tb: var(--success-light); }
+
+/* Buttons: solid pills; hover and press change only the fill. */
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; height: var(--height-md); min-width: 0; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-full); background: var(--bg-tertiary); color: var(--text-primary); font-size: var(--fs-base); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer; transition: background-color var(--duration-base) var(--ease-in-out), color var(--duration-base) var(--ease-in-out), transform var(--duration-fast) var(--ease-out); }
+.btn.primary { background: var(--primary); color: var(--text-on-primary); }
+.btn.secondary { padding: 0 calc(var(--space-4) - var(--hairline)); border: var(--hairline) solid var(--border); background: var(--surface-raised); }
+.btn.ghost { background: transparent; color: var(--text-secondary); padding: 0 var(--space-3); }
+.btn:active:not(:disabled) { transform: scale(var(--press-scale)); }
+.btn.primary:active:not(:disabled) { background: var(--primary-active); }
+.btn:disabled { background: var(--fill-disabled); color: var(--text-disabled); border-color: transparent; cursor: not-allowed; }
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { background: var(--fill-strong); }
+  .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn.secondary:hover:not(:disabled) { background: var(--surface-sunken); }
+  .btn.ghost:hover:not(:disabled) { background: var(--hover-control); color: var(--text-primary); }
+  .chip:hover:not([aria-pressed="true"], [aria-selected="true"]) { background: var(--fill-strong); color: var(--text-primary); }
+  .tab:hover { color: var(--text-primary); }
+}
+/* Touch: the visible size stays, the hit area grows to 44px. */
+@media (pointer: coarse) {
+  .btn { height: var(--height-lg); }
+  .chip::after { content: ""; position: absolute; inset: min(0px, calc((100% - var(--touch-min)) / 2)) 0; }
+}
+
+/* Compose box in the Broadcasts panel. */
+.compose { display: grid; gap: var(--space-2); margin-bottom: var(--space-tray); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--card); box-shadow: 0 0 0 var(--hairline) var(--border); }
+.label { color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-medium); }
+.row { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; min-width: 0; }
+.row .label { margin-right: var(--space-1); }
+
+/* Fields: field fill, control-contrast hairline, blue edge and soft halo on focus. */
+textarea, input[type="text"] { display: block; width: 100%; min-width: 0; border: var(--hairline) solid var(--border-control); border-radius: var(--radius-md); background: var(--field); color: var(--text-primary); font-size: var(--fs-base); line-height: var(--lh-base); transition: border-color var(--duration-base) var(--ease-in-out), box-shadow var(--duration-base) var(--ease-in-out); }
+textarea { min-height: 80px; padding: calc(var(--space-2) - var(--hairline)) calc(var(--space-3) - var(--hairline)); resize: vertical; }
+input[type="text"] { height: var(--height-md); padding: 0 calc(var(--space-3) - var(--hairline)); }
+textarea::placeholder, input::placeholder { color: var(--text-tertiary); }
+textarea:focus, input[type="text"]:focus { outline: 0; border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus-halo); }
+textarea:disabled, input[type="text"]:disabled { border-color: var(--border); background: var(--fill-disabled); color: var(--text-disabled); }
+@media (hover: hover) { textarea:hover:not(:disabled, :focus), input[type="text"]:hover:not(:disabled, :focus) { border-color: var(--text-tertiary); } }
+@media (pointer: coarse) { input[type="text"] { height: var(--height-lg); } }
+
+/* Detail and the "View all" list: drawers from the right over a dimmed board; full screen on phones. The detail sits above the list. */
+.sheet { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: flex-end; }
+.scrim { position: absolute; inset: 0; background: var(--overlay); }
+.sheet-panel { position: relative; display: flex; flex-direction: column; width: min(640px, 100%); height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--sheet); box-shadow: var(--shadow-lg); padding-bottom: env(safe-area-inset-bottom, 0px); }
+@media (max-width: 719.98px) { .scrim { display: none; } .sheet-panel { width: 100%; box-shadow: none; } }
+.sheet-bar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: calc(var(--space-2) + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) var(--space-2) max(16px, env(safe-area-inset-left, 0px)); background: var(--sheet); box-shadow: inset 0 calc(var(--hairline) * -1) 0 var(--border); }
+.sheet-body { display: grid; gap: var(--space-4); align-content: start; flex: 1; padding: var(--space-5) max(16px, env(safe-area-inset-right, 0px)) var(--space-4) max(16px, env(safe-area-inset-left, 0px)); min-width: 0; }
+@media (min-width: 720px) { .sheet-bar { padding-inline: var(--space-6); } .sheet-body { padding-inline: var(--space-6); } }
+.drawer { z-index: 15; }
+.drawer .sheet-panel { overflow: hidden; }
+.drawer-bar { flex: none; }
+.drawer-bar h2 { flex: 1; min-width: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); overflow-wrap: anywhere; }
+.drawer-tools { flex: none; display: grid; gap: var(--space-2); padding: var(--space-3) max(16px, env(safe-area-inset-right, 0px)) var(--space-3) max(16px, env(safe-area-inset-left, 0px)); box-shadow: inset 0 calc(var(--hairline) * -1) 0 var(--border-subtle); }
+@media (min-width: 720px) { .drawer-tools { padding-inline: var(--space-6); } }
+.drawer-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: var(--space-3) max(16px, env(safe-area-inset-right, 0px)) var(--space-4) max(16px, env(safe-area-inset-left, 0px)); }
+@media (min-width: 720px) { .drawer-scroll { padding-inline: var(--space-6); } }
+.drawer-list { display: grid; gap: var(--space-tray); align-content: start; min-width: 0; }
+.drawer-end { height: 1px; }
+.sheet-body h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
+.zone-tag { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--text-secondary); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.zone-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--zc); }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-md); line-height: var(--lh-md); }
+.note { color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+
+/* Items: a question, its options as selectable rows, then an optional note. */
+.item { display: grid; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-sunken); min-width: 0; }
+.item .q { font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); overflow-wrap: anywhere; }
+.opts { display: grid; gap: var(--space-1-5); }
+.opt { display: flex; gap: var(--space-3); align-items: flex-start; min-height: var(--touch-min); padding: calc(var(--space-3) - var(--hairline)) calc(var(--space-3) - var(--hairline)); border: var(--hairline) solid var(--border); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; transition: border-color var(--duration-base) var(--ease-in-out), background-color var(--duration-base) var(--ease-in-out); }
+.opt:has(input:checked) { border-color: var(--primary); background: var(--primary-light); }
+.opt:has(input:focus-visible) { outline: var(--state-border) solid var(--focus-ring); outline-offset: 1px; box-shadow: 0 0 0 4px var(--focus-halo); }
+.opt input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); }
+.opt input:focus-visible { outline: 0; box-shadow: none; }
+.opt span { overflow-wrap: anywhere; min-width: 0; }
+.opt .now { margin-left: var(--space-2); padding: 0 var(--space-1-5); border-radius: var(--radius-sm); background: var(--neutral-soft); color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
+@media (hover: hover) { .opt:hover:not(:has(input:checked)) { border-color: var(--border-control); } }
+.answer { color: var(--text-primary); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+.reply { background: var(--success-light); }
+.error { display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--error-light); color: var(--error); font-size: var(--fs-sm); }
+.actions { position: sticky; bottom: 0; margin: 0 calc(var(--space-6) * -1); padding: var(--space-3) var(--space-6); background: var(--sheet); box-shadow: inset 0 var(--hairline) 0 var(--border); }
+@media (max-width: 719.98px) { .actions { margin: 0 calc(var(--space-4) * -1); padding: var(--space-3) var(--space-4); } }
+
+.z-blocking { --zc: var(--error); } .z-confirm { --zc: var(--primary); } .z-fyi { --zc: var(--teal); } .z-broadcast { --zc: var(--indigo); } .z-handled { --zc: var(--text-tertiary); }
+@media (forced-colors: active) { .panel, .card, .compose, .item, .opt, .tag, .count { border: 1px solid CanvasText; } .tab[aria-selected="true"]::after { background: Highlight; } }
+</style>
+<div id="app"><div class="wrap"><p class="note">Loading the board…</p></div></div>
+
+<script id="ff-board-logic">
+// Pure board logic: grouping, ordering, answer checks and the records the page writes.
+// The page script below turns the views into DOM with text nodes only.
+const FFBoard = (() => {
+  const ZONES = ['blocking', 'confirm', 'fyi', 'broadcast'];
+  const URGENCY = { high: 0, normal: 1, low: 2 };
+  const STRINGS = {
+    en: {
+      title: 'Board', loading: 'Loading the board…', unreachable: "Can't reach the board's data yet. It may be out of date.",
+      unavailable: 'The board data is not available in this view.', readonly: 'You can read this board but not answer on it.',
+      blocking: 'Blocking', confirm: 'To confirm', fyi: 'For your information', broadcast: 'Broadcasts', handled: 'Handled',
+      'hint.blocking': 'Work waits on these.', 'hint.confirm': 'Agents continue with the provisional values until you confirm.',
+      'hint.fyi': 'Read when convenient.', 'hint.broadcast': 'Notes shared across sessions.',
+      empty: 'Nothing here.', answeredWaiting: 'Answered, waiting for the agent', 'empty.all': 'No cards yet. Agents post here with ff board post.',
+      all: 'All', from: 'from', due: 'due', overdue: 'overdue', item: 'item', items: 'items',
+      'status.open': 'open', 'status.answered': 'answered', 'status.claimed': 'being applied', 'status.done': 'done', 'status.withdrawn': 'withdrawn',
+      back: 'Back', send: 'Send answers', sendBack: 'Send back', read: 'Mark as read', change: 'Change answer',
+      useProvisional: 'Use current values', now: 'current', note: 'Note (optional)', cardNote: 'Note for the agent (optional)',
+      reasonNeeded: 'Say why you are sending it back.', missing: 'Answer every item first.',
+      yes: 'Yes', no: 'No', ack: 'Got it', yourAnswer: 'Your answer', waiting: 'Sent. The agent picks it up on its next check.',
+      compose: 'Write to sessions', composeHint: 'Everyone listed sees this the next time they check the board.',
+      to: 'To', post: 'Post', posted: 'Posted.', writeFailed: 'Could not save. Check your connection and try again.',
+      full: 'The board is full. Ask an agent to clear handled cards.', ref: 'Source', withdrawnNote: 'The agent withdrew this card.',
+      'tab.blocking': 'Blocking', 'tab.confirm': 'To confirm', 'tab.fyi': 'FYI', 'tab.broadcast': 'Broadcasts', 'tab.handled': 'Handled',
+      'hint.handled': 'Closed cards, newest first.', 'empty.blocking': 'Nothing is blocked.',
+      zones: 'Board zones', sessions: 'Filter by session',
+      language: 'Interface language', progress: 'Progress', plan: 'Plan: ', 'progress.tasks': 'tasks done', 'progress.decisions': 'open decisions',
+      'progress.followups': 'follow-ups due', 'progress.run': 'run', 'progress.next': 'Next', 'progress.updated': 'updated',
+      'progress.more': 'Show all', 'progress.less': 'Show less', since: 'since',
+      viewAll: 'View all ({n})', 'answered.open': 'Open the answered cards', close: 'Close', 'drawer.waiting': 'Waiting', 'drawer.answered': 'Answered',
+      'drawer.search': 'Search title or session', 'drawer.none': 'No cards match.',
+      'run.none': 'no run', 'run.running': 'running', 'run.paused': 'paused', 'run.stopped': 'stopped', 'run.failed': 'failed', 'run.done': 'done',
+    },
+    zh: {
+      title: '看板', loading: '正在载入看板…', unreachable: '暂时连不上看板数据，内容可能不是最新的。',
+      unavailable: '这个视图里用不了看板数据。', readonly: '你可以查看这个看板，但不能在上面回复。',
+      blocking: '阻塞待回复', confirm: '待确认', fyi: '知会', broadcast: '广播', handled: '已处理',
+      'hint.blocking': '不回复，工作就停在这里。', 'hint.confirm': '确认之前，智能体先按当前值继续做。',
+      'hint.fyi': '有空看一眼即可。', 'hint.broadcast': '各会话之间共享的消息。',
+      empty: '暂无。', answeredWaiting: '已回复，等智能体处理', 'empty.all': '还没有卡片。智能体用 ff board post 挂上来。',
+      all: '全部', from: '来自', due: '截止', overdue: '已过期', item: '项', items: '项',
+      'status.open': '待处理', 'status.answered': '已回复', 'status.claimed': '处理中', 'status.done': '已完成', 'status.withdrawn': '已撤回',
+      back: '返回', send: '提交回复', sendBack: '打回', read: '标为已读', change: '修改回复',
+      useProvisional: '全部用当前值', now: '当前值', note: '备注（可选）', cardNote: '给智能体的备注（可选）',
+      reasonNeeded: '请写明打回的原因。', missing: '请先回答每一项。',
+      yes: '是', no: '否', ack: '知道了', yourAnswer: '你的回复', waiting: '已提交，智能体下次查看时会读到。',
+      compose: '发给会话', composeHint: '选中的会话下次查看看板时会看到。',
+      to: '发给', post: '发出', posted: '已发出。', writeFailed: '保存失败。请检查网络后重试。',
+      full: '看板已满，请让智能体清理已处理的卡片。', ref: '来源', withdrawnNote: '智能体已撤回这张卡。',
+      'tab.blocking': '阻塞', 'tab.confirm': '待确认', 'tab.fyi': '知会', 'tab.broadcast': '广播', 'tab.handled': '已处理',
+      'hint.handled': '已关闭的卡片，最新的在前。', 'empty.blocking': '没有被阻塞的工作。',
+      zones: '看板分区', sessions: '按会话筛选',
+      language: '界面语言', progress: '进度', plan: '计划：', 'progress.tasks': '任务完成', 'progress.decisions': '待定决定',
+      'progress.followups': '到期跟进', 'progress.run': '运行', 'progress.next': '下一步', 'progress.updated': '更新于',
+      'progress.more': '展开全部', 'progress.less': '收起', since: '开始于',
+      viewAll: '查看更多（共 {n} 张）', 'answered.open': '打开已回复的卡片', close: '关闭', 'drawer.waiting': '待处理', 'drawer.answered': '已回复',
+      'drawer.search': '搜索标题或会话', 'drawer.none': '没有匹配的卡片。',
+      'run.none': '没有运行', 'run.running': '运行中', 'run.paused': '已暂停', 'run.stopped': '已停止', 'run.failed': '失败', 'run.done': '已完成',
+    },
+  };
+
+  const langOf = navLang => (String(navLang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+  const t = (lang, key) => STRINGS[lang]?.[key] ?? STRINGS.en[key] ?? key;
+  const text = value => (typeof value === 'string' ? value : value == null ? '' : String(value));
+  const list = value => (Array.isArray(value) ? value.map(text).filter(Boolean) : []);
+
+  // Cards come from other writers, so every field is coerced before use.
+  function normalizeCard(id, data) {
+    const d = data && typeof data === 'object' ? data : {};
+    const zone = ZONES.includes(d.zone) ? d.zone : 'fyi';
+    const items = Array.isArray(d.items) ? d.items.filter(i => i && typeof i === 'object').map((i, n) => ({
+      id: text(i.id) || `i${n + 1}`,
+      kind: ['choice', 'yesno', 'text', 'ack'].includes(i.kind) ? i.kind : 'text',
+      question: text(i.question),
+      options: list(i.options),
+      provisional: text(i.provisional),
+    })) : [];
+    return {
+      id: text(id || d.id), zone, title: text(d.title) || text(id), body: text(d.body),
+      from: text(d.from), to: list(d.to), sessions: list(d.sessions),
+      urgency: d.urgency in URGENCY ? d.urgency : zone === 'blocking' ? 'high' : zone === 'confirm' ? 'normal' : 'low',
+      due: text(d.due) || null, ref: text(d.ref), items,
+      status: ['open', 'answered', 'claimed', 'done', 'withdrawn'].includes(d.status) ? d.status : 'open',
+      createdAt: text(d.createdAt), changedAt: text(d.changedAt),
+    };
+  }
+
+  const isClosed = card => card.status === 'done' || card.status === 'withdrawn';
+  const matches = (card, session) => !session || card.sessions.includes(session) || card.sessions.includes('all') || card.from === session;
+  const time = iso => { const n = Date.parse(iso); return Number.isNaN(n) ? null : n; };
+
+  function compare(a, b) {
+    const waiting = card => (card.status === 'open' ? 0 : 1);
+    if (waiting(a) !== waiting(b)) return waiting(a) - waiting(b);
+    if (URGENCY[a.urgency] !== URGENCY[b.urgency]) return URGENCY[a.urgency] - URGENCY[b.urgency];
+    const da = time(a.due), db = time(b.due);
+    if (da !== db) return da == null ? 1 : db == null ? -1 : da - db;
+    return (time(a.createdAt) ?? 0) - (time(b.createdAt) ?? 0);
+  }
+
+  // Zones hold live cards; closed ones go to handled, newest first. handledLimit is optional; the page folds the list itself.
+  function group(cards, session, handledLimit = Infinity) {
+    const out = { blocking: [], confirm: [], fyi: [], broadcast: [], handled: [] };
+    for (const card of cards) {
+      if (!matches(card, session)) continue;
+      if (isClosed(card)) out.handled.push(card);
+      else out[card.zone].push(card);
+    }
+    for (const zone of ['blocking', 'confirm', 'fyi']) out[zone].sort(compare);
+    const newest = (a, b) => (time(b.changedAt || b.createdAt) ?? 0) - (time(a.changedAt || a.createdAt) ?? 0);
+    out.broadcast.sort(newest);
+    out.handled.sort(newest);
+    out.handled = out.handled.slice(0, handledLimit);
+    return out;
+  }
+
+  // Splits a panel's cards: those waiting for the user (open) first, then answered or claimed ones. Order inside each group is kept.
+  function splitByWaiting(cards) {
+    const waiting = [], answered = [];
+    for (const card of Array.isArray(cards) ? cards : []) (card.status === 'open' ? waiting : answered).push(card);
+    return { waiting, answered };
+  }
+
+  // Cards a panel shows before "View all"; cards the side list renders per batch; rendered cards above which far-away ones are released.
+  const PANEL_LIMIT = 5, BATCH = 30, KEEP_MAX = 90;
+  // The first `shown` cards of a list and how many are left behind.
+  function visibleSlice(items, shown) {
+    const all = Array.isArray(items) ? items : [];
+    const n = Number.isFinite(shown) ? Math.max(0, Math.floor(shown)) : all.length;
+    return { items: all.slice(0, n), left: Math.max(0, all.length - n) };
+  }
+
+  // Cards whose title, sender or session names contain the query (case-insensitive); an empty query keeps all.
+  function filterCards(cards, query) {
+    const all = Array.isArray(cards) ? cards : [];
+    const q = text(query).trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(card => [card.title, card.from, ...(card.sessions || [])].some(value => text(value).toLowerCase().includes(q)));
+  }
+
+  // How many cards to render after growing by one batch, never more than the total.
+  function nextCount(count, total, batch = BATCH) {
+    const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    return Math.min(Math.max(0, Math.floor(total) || 0), n + batch);
+  }
+
+  // Which of the first `count` rendered cards to keep: from the returned index on. Cards before it are replaced by one spacer
+  // of `spacer` px (their measured heights, each including the gap below it; unmeasured ones count as `est`).
+  // Nothing is released while `count` is within `max`. `top` is the scroll offset inside the list; `margin` is how far above the view cards stay.
+  function windowStart({ count, heights, top, margin = 1200, max = KEEP_MAX, est = 96, gap = 6 }) {
+    const n = Math.max(0, Math.floor(count) || 0);
+    if (n <= max) return { from: 0, spacer: 0 };
+    const cut = Math.max(0, (Number(top) || 0) - margin);
+    let y = 0, from = 0;
+    for (; from < n - 1; from++) {
+      const height = heights?.[from] > 0 ? heights[from] : est;
+      if (y + height > cut) break;
+      y += height;
+    }
+    return { from, spacer: from ? Math.max(0, y - gap) : 0 };
+  }
+
+  // Panels in reading order: the four live zones, then handled.
+  const PANELS = [...ZONES, 'handled'];
+
+  // The tab a narrow screen opens on: the first live zone with an open card, Blocking when none has one.
+  function defaultTab(groups) {
+    const open = zone => (Array.isArray(groups?.[zone]) ? groups[zone] : []).some(card => card.status === 'open');
+    return ZONES.find(open) || 'blocking';
+  }
+
+  // Next tab for a key on the tab bar (arrows wrap, Home and End jump); null for other keys.
+  function tabAfter(current, key) {
+    const i = Math.max(0, PANELS.indexOf(current));
+    const n = PANELS.length;
+    if (key === 'ArrowRight') return PANELS[(i + 1) % n];
+    if (key === 'ArrowLeft') return PANELS[(i - 1 + n) % n];
+    if (key === 'Home') return PANELS[0];
+    if (key === 'End') return PANELS[n - 1];
+    return null;
+  }
+
+  function sessionNames(cards, sessionDocs) {
+    const names = new Set();
+    for (const doc of sessionDocs) if (text(doc.name)) names.add(text(doc.name));
+    for (const card of cards) for (const name of [card.from, ...card.sessions]) if (name && name !== 'all' && name !== 'user') names.add(name);
+    return [...names].sort();
+  }
+
+  // Returns the value an item accepts, or null when the answer is not one of the card's own values.
+  function acceptedValue(item, value) {
+    const v = text(value);
+    if (item.kind === 'choice') return item.options.includes(v) ? v : null;
+    if (item.kind === 'yesno') return v === 'yes' || v === 'no' ? v : null;
+    if (item.kind === 'ack') return v === 'ok' ? v : null;
+    return v.slice(0, 4000);
+  }
+
+  // Checks a draft against the card; returns { ok, reply?, error? }. Verdicts: accept, reject, ack.
+  function buildReply(card, draft, verdict, nowIso) {
+    const d = draft || {};
+    const note = text(d.note).slice(0, 4000);
+    const answers = {};
+    if (verdict === 'reject') {
+      if (!note.trim()) return { ok: false, error: 'reasonNeeded' };
+    } else if (verdict === 'accept') {
+      for (const item of card.items) {
+        const raw = d.answers?.[item.id]?.value;
+        const value = acceptedValue(item, raw);
+        if (value == null || (item.kind !== 'text' && value === '')) return { ok: false, error: 'missing' };
+        answers[item.id] = { value, note: text(d.answers?.[item.id]?.note).slice(0, 4000) };
+      }
+    } else if (verdict !== 'ack') return { ok: false, error: 'missing' };
+    return { ok: true, reply: { cardId: card.id, answers, verdict, note, answeredAt: nowIso, changedAt: nowIso } };
+  }
+
+  // Fills a draft with each item's provisional value where the card allows it.
+  function provisionalDraft(card, draft) {
+    const next = { note: draft?.note || '', answers: { ...(draft?.answers || {}) } };
+    for (const item of card.items) {
+      const value = acceptedValue(item, item.provisional);
+      if (value != null && value !== '') next.answers[item.id] = { ...(next.answers[item.id] || {}), value };
+    }
+    return next;
+  }
+
+  function cardId(now, random) {
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const hex = Math.floor(random() * 0x10000).toString(16).padStart(4, '0');
+    return `c-${stamp}-${hex}`;
+  }
+
+  function buildBroadcast(message, to, now, random) {
+    const body = text(message).trim().slice(0, 4000);
+    if (!body) return null;
+    const targets = to.length ? [...new Set(to)] : ['all'];
+    const iso = now.toISOString();
+    const firstLine = body.split('\n')[0];
+    return {
+      id: cardId(now, random), zone: 'broadcast', title: firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine, body,
+      from: 'user', to: targets, sessions: targets, machine: null, project: '', urgency: 'low', due: null, ref: '',
+      items: [], status: 'open', createdAt: iso, changedAt: iso,
+    };
+  }
+
+  function dueLabel(lang, due, nowMs) {
+    const at = time(due);
+    if (at == null) return null;
+    const hours = Math.round((at - nowMs) / 3600000);
+    const local = new Date(at);
+    const clock = `${local.getMonth() + 1}/${local.getDate()} ${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`;
+    if (hours < 0) return { text: `${t(lang, 'overdue')} · ${clock}`, over: true };
+    return { text: `${t(lang, 'due')} ${clock}`, over: false };
+  }
+
+  // Interface language: the viewer's stored choice, then the board's meta/page.lang, then the browser.
+  const LANGS = ['zh', 'en'];
+  function resolveLang(stored, pageLang, navLang) {
+    if (LANGS.includes(stored)) return stored;
+    if (LANGS.includes(pageLang)) return pageLang;
+    return langOf(navLang);
+  }
+
+  // Month/day and 24-hour clock in local time, or '' for a missing or bad time.
+  function shortTime(iso) {
+    const at = time(iso);
+    if (at == null) return '';
+    const local = new Date(at);
+    return `${local.getMonth() + 1}/${local.getDate()} ${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`;
+  }
+
+  // meta/progress comes from another writer: coerce it, or return null when there is nothing to show.
+  function normalizeProgress(doc) {
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+    const count = value => { const n = Math.floor(Number(value)); return Number.isFinite(n) && n > 0 ? n : 0; };
+    const total = count(doc.tasks?.total);
+    const done = total ? Math.min(count(doc.tasks?.done), total) : count(doc.tasks?.done);
+    const run = doc.run && typeof doc.run === 'object' ? { status: text(doc.run.status).trim().toLowerCase() || 'running', startedAt: text(doc.run.startedAt) } : null;
+    return {
+      updatedAt: text(doc.updatedAt), plan: text(doc.plan).slice(0, 300), goal: text(doc.goal).slice(0, 300),
+      tasks: { done, total, percent: total ? Math.round((done / total) * 100) : 0 },
+      run,
+      decisions: { open: count(doc.decisions?.open) },
+      followups: { due: count(doc.followups?.due), open: count(doc.followups?.open) },
+      next: list(doc.next).map(line => line.trim()).filter(Boolean).slice(0, 5).map(line => line.slice(0, 300)),
+    };
+  }
+
+  // The run pill: a known status gets a translated word and a tone; an unknown one shows as written.
+  function runLabel(lang, run) {
+    if (!run) return { text: t(lang, 'run.none'), tone: '' };
+    const known = `run.${run.status}` in STRINGS.en;
+    const tone = run.status === 'running' ? 'info' : run.status === 'done' ? 'success' : run.status === 'failed' ? 'error' : '';
+    return { text: known ? t(lang, `run.${run.status}`) : run.status, tone };
+  }
+
+  // A tiny element description: { tag, props, children }. Strings in children are text, never markup.
+  function h(tag, props, ...children) {
+    return { tag, props: props || {}, children: children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false) };
+  }
+
+  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, h };
+})();
+globalThis.FFBoard = FFBoard;
+</script>
+
+<script>
+(() => {
+  if (typeof document === 'undefined') return;
+  const B = globalThis.FFBoard;
+  const { h } = B;
+  // The viewer's language choice lives in this browser only; storage may be missing or blocked.
+  const LANG_KEY = 'ff-board-lang';
+  const readStored = () => { try { return globalThis.localStorage?.getItem(LANG_KEY) || ''; } catch { return ''; } };
+  const store = value => { try { globalThis.localStorage?.setItem(LANG_KEY, value); } catch { /* the choice lasts for this visit only */ } };
+  let pageLang = '';
+  let lang = B.resolveLang(readStored(), pageLang, navigator.language);
+  const T = key => B.t(lang, key);
+  const applyLang = () => { lang = B.resolveLang(chosenLang || readStored(), pageLang, navigator.language); document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'; };
+  let chosenLang = '';
+  const root = document.getElementById('app');
+  const state = {
+    db: null, cards: new Map(), replies: new Map(), sessions: [], loaded: { cards: false, replies: false, sessions: false },
+    notice: 'loading', filter: '', openId: null, drafts: {}, editing: new Set(), error: '', readOnly: false,
+    drawer: null, compose: { text: '', to: [] }, composeNote: '', busy: false, project: '', tab: null, focus: null, progress: null, nextOpen: false,
+  };
+  // Below this width the zones become tabs; the stylesheet uses the same breakpoint.
+  const narrowQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 719.98px)') : null;
+  const isNarrow = () => Boolean(narrowQuery?.matches);
+
+  // Turns a description into DOM. Text goes through text nodes; props set attributes and listeners only.
+  function mount(node) {
+    if (typeof node === 'string' || typeof node === 'number') return document.createTextNode(String(node));
+    const el = document.createElement(node.tag);
+    for (const [key, value] of Object.entries(node.props)) {
+      if (key === 'on') for (const [type, fn] of Object.entries(value)) el.addEventListener(type, fn);
+      else if (key === 'class') el.className = value;
+      else if (key === 'value') el.value = value;
+      else if (key === 'checked') el.checked = Boolean(value);
+      else if (key === 'disabled') el.disabled = Boolean(value);
+      else if (value !== null && value !== undefined && value !== false) el.setAttribute(key, value === true ? '' : String(value));
+    }
+    for (const child of node.children) el.append(mount(child));
+    return el;
+  }
+
+  let deferred = false;
+  function render() {
+    const active = document.activeElement;
+    if (active && root.contains(active) && (active.tagName === 'TEXTAREA' || active.type === 'text')) { deferred = true; return; }
+    deferred = false;
+    // Keyboard focus survives a redraw: an explicit target first, else the element that had it.
+    const keep = state.focus || (active && root.contains(active) && active.id) || null;
+    state.focus = null;
+    const scroll = state.openId ? document.querySelector('.sheet-panel:not(.drawer-panel)')?.scrollTop ?? 0 : null;
+    const listTop = state.drawer ? document.getElementById('drawer-scroll')?.scrollTop ?? state.drawer.scrollTop : 0;
+    root.replaceChildren(mount(view()));
+    const sheetOpen = Boolean(state.openId && state.cards.has(state.openId));
+    document.documentElement.style.overflow = sheetOpen || state.drawer ? 'hidden' : '';
+    if (scroll) { const panel = document.querySelector('.sheet-panel:not(.drawer-panel)'); if (panel) panel.scrollTop = scroll; }
+    if (state.drawer) { paintDrawer(listTop); const box = document.getElementById('drawer-scroll'); if (box) box.scrollTop = listTop; }
+    else stopDrawerObserver();
+    if (keep) (document.getElementById(keep) || (state.drawer && keep.startsWith('drow-') ? document.getElementById('drawer-back') : null))?.focus({ preventScroll: true });
+  }
+  root.addEventListener('focusout', () => setTimeout(() => { if (deferred) render(); }, 0));
+  narrowQuery?.addEventListener?.('change', () => render());
+  document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (state.openId) closeCard(); else if (state.drawer) closeDrawer(); });
+
+  const cards = () => [...state.cards.values()];
+  const draftOf = id => (state.drafts[id] ||= { note: '', answers: {} });
+
+  function openCard(id) {
+    // Pin the tab the card was opened from, so answering it does not move the phone view to another zone.
+    const card = state.cards.get(id);
+    if (card && !state.tab) state.tab = card.status === 'done' || card.status === 'withdrawn' ? 'handled' : card.zone;
+    state.openId = id; state.error = ''; state.focus = 'sheet-back'; render();
+  }
+  function closeCard() {
+    // A focused field defers redraws; let go of it so the drawer closes now. The draft stays in state.
+    if (root.contains(document.activeElement)) document.activeElement.blur?.();
+    const id = state.openId; state.openId = null; state.error = ''; state.focus = id ? `${state.drawer ? 'drow' : 'row'}-${id}` : null; render(); }
+
+  function statusTag(card) {
+    const tone = card.status === 'open' ? (card.zone === 'blocking' ? 'error' : 'info') : card.status === 'answered' || card.status === 'claimed' ? 'success' : '';
+    return h('span', { class: `tag${tone ? ` t-${tone}` : ''}` }, T(`status.${card.status}`));
+  }
+
+  function cardRow(card, showZone, rowPrefix = 'row', index = null) {
+    const due = B.dueLabel(lang, card.due, Date.now());
+    const reply = state.replies.get(card.id);
+    const preview = card.body || card.items.map(i => i.question).join(' · ');
+    return h('button', { class: `card z-${card.zone}${card.status === 'open' ? '' : ' quiet'}`, id: `${rowPrefix}-${card.id}`, 'data-i': index, type: 'button', on: { click: () => openCard(card.id) } },
+      h('span', { class: 'card-top' },
+        h('span', { class: 'title' }, card.title),
+        card.status === 'open' ? null : statusTag(card)),
+      preview ? h('span', { class: 'preview' }, preview) : null,
+      h('span', { class: 'meta' },
+        showZone ? h('span', { class: 'zone-name' }, T(card.zone)) : null,
+        card.from ? h('span', null, `${T('from')} ${card.from}`) : null,
+        card.items.length ? h('span', null, `${card.items.length} ${T(card.items.length === 1 ? 'item' : 'items')}`) : null,
+        due ? h('span', { class: due.over && card.status === 'open' ? 'over' : '' }, due.text) : null,
+        reply && card.status === 'answered' ? h('span', null, T('waiting')) : null));
+  }
+
+  const isHot = (zone, items) => zone === 'blocking' && items.some(c => c.status === 'open');
+
+  // A panel shows its first few cards; the rest, and the answered group, open in the side list.
+  const viewAllButton = (zone, tab, n) => h('button', { class: 'more', id: `viewall-${zone}`, type: 'button', 'aria-haspopup': 'dialog',
+    on: { click: () => openDrawer(zone, tab, `viewall-${zone}`) } }, T('viewAll').replace('{n}', String(n)));
+
+  // Cards waiting for the user first (5), the answered group behind a divider that shows only its count; Handled holds closed cards only.
+  function cardRows(zone, items) {
+    if (zone === 'handled') {
+      const part = B.visibleSlice(items, B.PANEL_LIMIT);
+      return [part.items.map(card => cardRow(card, true)), part.left ? viewAllButton(zone, 'waiting', items.length) : null];
+    }
+    const { waiting, answered } = B.splitByWaiting(items);
+    const w = B.visibleSlice(waiting, B.PANEL_LIMIT);
+    return [
+      w.items.map(card => cardRow(card, false)),
+      w.left ? viewAllButton(zone, 'waiting', waiting.length) : null,
+      answered.length ? h('button', { class: 'split', id: `answered-${zone}`, type: 'button', 'aria-haspopup': 'dialog', title: T('answered.open'),
+        on: { click: () => openDrawer(zone, 'answered', `answered-${zone}`) } },
+        h('span', { class: 'chev', 'aria-hidden': 'true' }), `${T('answeredWaiting')} (${answered.length})`) : null];
+  }
+
+  // The side list: its state lives in memory for this page load. count is how many matching cards are rendered, heights the measured
+  // height of each card (with its gap), from the first card still rendered (earlier ones are a spacer), scrollTop the last known scroll.
+  function openDrawer(zone, tab, returnFocus) {
+    state.drawer = { zone, tab, query: '', count: B.BATCH, heights: [], from: 0, scrollTop: 0, returnFocus };
+    state.focus = 'drawer-back'; render();
+  }
+  function closeDrawer() {
+    if (root.contains(document.activeElement)) document.activeElement.blur?.();
+    const back = state.drawer?.returnFocus; state.drawer = null; state.focus = back || null; render();
+  }
+  function drawerData() {
+    const d = state.drawer;
+    const items = B.group(cards(), state.filter)[d.zone] || [];
+    if (d.zone === 'handled') return { split: false, waiting: [], answered: [], list: B.filterCards(items, d.query) };
+    const { waiting, answered } = B.splitByWaiting(items);
+    const w = B.filterCards(waiting, d.query), a = B.filterCards(answered, d.query);
+    return { split: true, waiting: w, answered: a, list: d.tab === 'answered' ? a : w };
+  }
+  function resetDrawerList(tab) {
+    const d = state.drawer;
+    if (tab) d.tab = tab;
+    Object.assign(d, { count: B.BATCH, heights: [], from: 0, scrollTop: 0 });
+    const box = document.getElementById('drawer-scroll'); if (box) box.scrollTop = 0;
+    document.getElementById('drawer-list')?.replaceChildren();
+    paintDrawer(0);
+  }
+
+  let drawerObserver = null;
+  function stopDrawerObserver() { drawerObserver?.disconnect(); drawerObserver = null; }
+  function growDrawer() {
+    const d = state.drawer; if (!d) return;
+    const total = drawerData().list.length;
+    const next = B.nextCount(d.count, total);
+    if (next > d.count) { d.count = next; paintDrawer(); }
+  }
+  // Records the height of every rendered card, so a released one keeps its place in the scroll.
+  function measureDrawer(list, d) {
+    for (const el of list.querySelectorAll('[data-i]')) d.heights[Number(el.dataset.i)] = el.offsetHeight + 6;
+  }
+  // Draws the cards from the window start to the rendered count between a spacer and an end marker that loads the next batch.
+  function paintDrawer(top) {
+    const d = state.drawer, box = document.getElementById('drawer-scroll'), list = document.getElementById('drawer-list');
+    if (!d || !box || !list) return;
+    measureDrawer(list, d);
+    const data = drawerData();
+    const total = data.list.length;
+    d.count = Math.min(Math.max(d.count, B.BATCH), total);
+    const at = top ?? box.scrollTop;
+    const win = B.windowStart({ count: d.count, heights: d.heights, top: at - list.offsetTop });
+    d.from = win.from;
+    const focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement.id : '';
+    const rows = data.list.slice(win.from, d.count).map((card, n) => cardRow(card, d.zone === 'handled', 'drow', win.from + n));
+    list.replaceChildren(...[
+      win.spacer ? h('div', { class: 'drawer-spacer', 'aria-hidden': 'true', style: `height: ${win.spacer}px` }) : null,
+      ...rows,
+      total ? null : h('p', { class: 'empty' }, T('drawer.none')),
+      d.count < total ? h('div', { class: 'drawer-end', id: 'drawer-end', 'aria-hidden': 'true' }) : null,
+    ].filter(Boolean).map(mount));
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    if (data.split) for (const key of ['waiting', 'answered']) { const el = document.getElementById(`dcount-${key}`); if (el) el.textContent = String(data[key].length); }
+    if (top !== undefined && Math.abs(box.scrollTop - at) > 1) box.scrollTop = at;
+    stopDrawerObserver();
+    const end = document.getElementById('drawer-end');
+    if (end && typeof IntersectionObserver === 'function') {
+      drawerObserver = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) growDrawer(); }, { root: box, rootMargin: '0px 0px 400px 0px' });
+      drawerObserver.observe(end);
+    }
+  }
+  let scrollTick = 0;
+  function onDrawerScroll() {
+    if (scrollTick) return;
+    scrollTick = requestAnimationFrame(() => {
+      scrollTick = 0;
+      const d = state.drawer, box = document.getElementById('drawer-scroll'), list = document.getElementById('drawer-list');
+      if (!d || !box || !list) return;
+      d.scrollTop = box.scrollTop;
+      if (typeof IntersectionObserver !== 'function' && box.scrollHeight - box.scrollTop - box.clientHeight < 400) growDrawer();
+      if (d.count <= B.KEEP_MAX) return;
+      measureDrawer(list, d);
+      if (B.windowStart({ count: d.count, heights: d.heights, top: box.scrollTop - list.offsetTop }).from !== d.from) paintDrawer();
+    });
+  }
+
+  function drawerView() {
+    const d = state.drawer;
+    if (!d) return null;
+    const covered = Boolean(state.openId && state.cards.has(state.openId));
+    const data = drawerData();
+    const switchTab = key => { state.focus = `dtab-${key}`; resetDrawerList(key); render(); };
+    return h('div', { class: `sheet drawer z-${d.zone}`, inert: covered },
+      h('div', { class: 'scrim', 'aria-hidden': 'true', on: { click: closeDrawer } }),
+      h('div', { class: 'sheet-panel drawer-panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'drawer-title' },
+        h('div', { class: 'sheet-bar drawer-bar' },
+          h('h2', { id: 'drawer-title' }, T(d.zone)),
+          h('button', { class: 'btn ghost', id: 'drawer-back', type: 'button', on: { click: closeDrawer } }, T('close'))),
+        h('div', { class: 'drawer-tools' },
+          h('input', { type: 'text', id: 'drawer-search', 'aria-label': T('drawer.search'), placeholder: T('drawer.search'), value: d.query, autocomplete: 'off',
+            on: { input: e => { d.query = e.target.value; resetDrawerList(); } } }),
+          data.split ? h('div', { class: 'chips', role: 'tablist', 'aria-label': T(d.zone) }, ['waiting', 'answered'].map(key => h('button', {
+            class: 'chip', id: `dtab-${key}`, role: 'tab', type: 'button', 'aria-selected': String(d.tab === key), 'aria-controls': 'drawer-list', tabindex: d.tab === key ? '0' : '-1',
+            on: {
+              click: () => switchTab(key),
+              keydown: event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); switchTab(key === 'waiting' ? 'answered' : 'waiting'); } },
+            } }, `${T(`drawer.${key}`)} `, h('span', { class: 'num', id: `dcount-${key}` }, String(data[key].length))))) : null),
+        h('div', { class: 'drawer-scroll', id: 'drawer-scroll', on: { scroll: onDrawerScroll } },
+          h('div', { class: 'drawer-list', id: 'drawer-list', role: data.split ? 'tabpanel' : null, 'aria-labelledby': data.split ? `dtab-${d.tab}` : null }))));
+  }
+
+  function panelView(zone, items, narrow, active) {
+    const hot = isHot(zone, items);
+    const attrs = narrow
+      ? { id: `panel-${zone}`, role: 'tabpanel', 'aria-labelledby': `tab-${zone}`, hidden: !active }
+      : { id: `panel-${zone}`, 'aria-labelledby': `head-${zone}` };
+    return h('section', { class: `panel z-${zone}${hot ? ' hot' : ''}`, ...attrs },
+      h('div', { class: 'panel-head' },
+        h('span', { class: 'dot', 'aria-hidden': 'true' }),
+        h('h2', { id: `head-${zone}` }, T(zone)),
+        h('span', { class: `count${hot ? ' hot' : ''}` }, String(items.length))),
+      h('p', { class: 'hint' }, T(`hint.${zone}`)),
+      zone === 'broadcast' ? composeView() : null,
+      items.length ? h('div', { class: 'list' }, cardRows(zone, items))
+        : h('p', { class: 'empty' }, T(zone === 'blocking' ? 'empty.blocking' : 'empty')));
+  }
+
+  function selectTab(zone, fromKeyboard) {
+    state.tab = zone;
+    state.focus = fromKeyboard ? `tab-${zone}` : null;
+    render();
+    document.getElementById(`tab-${zone}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // Keep the new tab's content starting under the sticky bar instead of mid-list.
+    const bar = document.querySelector('.tabs-bar');
+    if (bar && bar.getBoundingClientRect().top <= 0) {
+      const top = document.getElementById(`panel-${zone}`)?.getBoundingClientRect().top ?? 0;
+      window.scrollBy(0, top - bar.offsetHeight);
+    }
+  }
+
+  function tabBar(groups, current) {
+    return h('div', { class: 'tabs-bar' }, h('div', { class: 'tabs', role: 'tablist', 'aria-label': T('zones') },
+      B.PANELS.map(zone => {
+        const selected = zone === current;
+        const hot = isHot(zone, groups[zone]);
+        return h('button', {
+          class: `tab z-${zone}`, id: `tab-${zone}`, role: 'tab', type: 'button', 'aria-selected': String(selected),
+          'aria-controls': `panel-${zone}`, tabindex: selected ? '0' : '-1',
+          on: {
+            click: () => selectTab(zone, false),
+            keydown: event => { const next = B.tabAfter(zone, event.key); if (next) { event.preventDefault(); selectTab(next, true); } },
+          },
+        }, h('span', { class: `tab-count${hot ? ' hot' : ''}` }, String(groups[zone].length)), h('span', { class: 'tab-label' }, T(`tab.${zone}`)));
+      })));
+  }
+
+  function composeView() {
+    if (state.readOnly || !state.db) return null;
+    const names = B.sessionNames(cards(), state.sessions);
+    const toggle = name => {
+      const set = new Set(state.compose.to);
+      if (name === 'all') set.clear(); else if (set.has(name)) set.delete(name); else set.add(name);
+      state.compose.to = [...set]; render();
+    };
+    return h('div', { class: 'compose' },
+      h('label', { for: 'compose-text', class: 'label' }, T('compose')),
+      h('textarea', { id: 'compose-text', value: state.compose.text, placeholder: T('composeHint'), on: { input: e => { state.compose.text = e.target.value; } } }),
+      h('div', { class: 'row' },
+        h('span', { class: 'label' }, T('to')),
+        h('div', { class: 'chips', role: 'group', 'aria-label': T('to') },
+          h('button', { class: 'chip', id: 'to-all', type: 'button', 'aria-pressed': state.compose.to.length ? 'false' : 'true', on: { click: () => toggle('all') } }, T('all')),
+          names.map(name => h('button', { class: 'chip', id: `to-${name}`, type: 'button', 'aria-pressed': state.compose.to.includes(name) ? 'true' : 'false', on: { click: () => toggle(name) } }, name)))),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', id: 'compose-post', type: 'button', disabled: state.busy, on: { click: postBroadcast } }, T('post')),
+        state.composeNote ? h('span', { class: 'note', role: 'status' }, state.composeNote) : null));
+  }
+
+  function itemView(card, item, draft, locked) {
+    const answer = draft.answers[item.id] || {};
+    const set = patch => { draft.answers[item.id] = { ...answer, ...patch }; };
+    const fieldId = `f-${card.id}-${item.id}`;
+    let control;
+    if (item.kind === 'text') {
+      control = h('textarea', { id: fieldId, 'aria-labelledby': `${fieldId}-q`, value: answer.value ?? '', placeholder: item.provisional ? `${T('now')}: ${item.provisional}` : null, disabled: locked, on: { input: e => set({ value: e.target.value }) } });
+    } else {
+      const options = item.kind === 'choice' ? item.options.map(o => [o, o]) : item.kind === 'yesno' ? [['yes', T('yes')], ['no', T('no')]] : [['ok', T('ack')]];
+      control = h('div', { class: 'opts', role: item.kind === 'ack' ? 'group' : 'radiogroup', 'aria-labelledby': `${fieldId}-q` }, options.map(([value, label], n) =>
+        h('label', { class: 'opt', for: `${fieldId}-${n}` },
+          h('input', { type: item.kind === 'ack' ? 'checkbox' : 'radio', id: `${fieldId}-${n}`, name: fieldId, checked: answer.value === value, disabled: locked,
+            on: { change: e => { set({ value: e.target.checked ? value : '' }); render(); } } }),
+          h('span', null, label, item.provisional === value ? h('span', { class: 'now' }, T('now')) : null))));
+    }
+    return h('div', { class: 'item' },
+      h('div', { class: 'q', id: `${fieldId}-q` }, item.question),
+      control,
+      locked ? null : h('input', { type: 'text', id: `${fieldId}-note`, 'aria-label': `${item.question} · ${T('note')}`, placeholder: T('note'), value: answer.note || '', on: { input: e => set({ note: e.target.value }) } }));
+  }
+
+  function sheetView(card) {
+    const reply = state.replies.get(card.id);
+    const editable = !state.readOnly && state.db && (card.status === 'open' || (card.status === 'answered' && state.editing.has(card.id)));
+    const draft = draftOf(card.id);
+    const asks = card.zone === 'blocking' || card.zone === 'confirm';
+    return h('div', { class: `sheet z-${card.zone}` },
+      h('div', { class: 'scrim', 'aria-hidden': 'true', on: { click: closeCard } }),
+      h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
+        h('div', { class: 'sheet-bar' },
+          h('button', { class: 'btn ghost', id: 'sheet-back', type: 'button', on: { click: closeCard } }, `← ${T('back')}`),
+          h('span', { class: 'zone-tag' }, T(card.zone))),
+        h('div', { class: 'sheet-body' },
+          h('h1', { id: 'sheet-title' }, card.title),
+          h('div', { class: 'meta' },
+            statusTag(card),
+            card.from ? h('span', null, `${T('from')} ${card.from}`) : null,
+            (() => { const due = B.dueLabel(lang, card.due, Date.now()); return due ? h('span', { class: due.over ? 'over' : '' }, due.text) : null; })(),
+            card.ref ? h('span', null, `${T('ref')}: ${card.ref}`) : null),
+          card.body ? h('p', { class: 'text' }, card.body) : null,
+          card.status === 'withdrawn' ? h('p', { class: 'notice' }, T('withdrawnNote')) : null,
+          reply && !editable ? replyView(card, reply) : null,
+          editable && asks ? [
+            card.items.some(i => i.provisional) ? h('div', { class: 'row' }, h('button', { class: 'btn secondary', id: 'use-provisional', type: 'button', on: { click: () => { state.drafts[card.id] = B.provisionalDraft(card, draft); render(); } } }, T('useProvisional'))) : null,
+            card.items.map(item => itemView(card, item, draft, false)),
+            h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
+            h('textarea', { id: `card-note-${card.id}`, value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
+            state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
+            h('div', { class: 'row actions' },
+              h('button', { class: 'btn primary', id: 'answer-send', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'accept') } }, T('send')),
+              h('button', { class: 'btn secondary', id: 'answer-reject', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'reject') } }, T('sendBack')))] : null,
+          editable && !asks ? [
+            h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
+            h('textarea', { id: `card-note-${card.id}`, value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
+            state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
+            h('div', { class: 'row actions' }, h('button', { class: 'btn primary', id: 'answer-read', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'ack') } }, T('read')))] : null,
+          !editable && reply && card.status === 'answered' && !state.readOnly && state.db ? h('div', { class: 'row' },
+            h('button', { class: 'btn secondary', id: 'answer-change', type: 'button', on: { click: () => { state.editing.add(card.id); state.drafts[card.id] = { note: reply.note || '', answers: structuredClone(reply.answers || {}) }; render(); } } }, T('change'))) : null)));
+  }
+
+  function replyView(card, reply) {
+    const lines = card.items.map(item => {
+      const a = reply.answers?.[item.id];
+      if (!a) return null;
+      const label = item.kind === 'yesno' ? T(a.value) : item.kind === 'ack' ? T('ack') : a.value;
+      return h('div', { class: 'answer' }, `${item.question}: ${label}${a.note ? ` (${a.note})` : ''}`);
+    });
+    const verdict = reply.verdict === 'reject' ? T('sendBack') : reply.verdict === 'ack' ? T('read') : T('send');
+    return h('div', { class: 'item reply' }, h('div', { class: 'q' }, `${T('yourAnswer')} · ${verdict}`), lines, reply.note ? h('p', { class: 'text' }, reply.note) : null);
+  }
+
+  function langSwitch() {
+    const pick = value => { chosenLang = value; store(value); applyLang(); state.focus = `lang-${value}`; render(); };
+    return h('div', { class: 'lang', role: 'group', 'aria-label': T('language') },
+      h('button', { type: 'button', id: 'lang-zh', lang: 'zh-CN', 'aria-pressed': String(lang === 'zh'), on: { click: () => pick('zh') } }, '中'),
+      h('button', { type: 'button', id: 'lang-en', lang: 'en', 'aria-pressed': String(lang === 'en'), on: { click: () => pick('en') } }, 'EN'));
+  }
+
+  function progressView(p, narrow) {
+    if (!p) return null;
+    const run = B.runLabel(lang, p.run);
+    const since = p.run && p.run.status === 'running' ? B.shortTime(p.run.startedAt) : '';
+    const updated = B.shortTime(p.updatedAt);
+    const collapsed = narrow && !state.nextOpen;
+    const canToggle = narrow && (p.next.length > 1 || (p.next[0] || '').length > 40);
+    return h('section', { class: 'progress', 'aria-label': T('progress') },
+      h('div', { class: 'progress-row' },
+        h('div', { class: 'goal' },
+          p.goal ? h('b', null, p.goal) : null,
+          p.plan || updated ? h('span', null, [p.plan ? `${T('plan')}${p.plan}` : '', updated ? `${T('progress.updated')} ${updated}` : ''].filter(Boolean).join(' · ')) : null),
+        h('div', { class: 'figures' },
+          h('div', { class: 'figure tasks' },
+            h('b', null, `${p.tasks.done}/${p.tasks.total}`),
+            h('div', { class: 'bar', role: 'progressbar', 'aria-label': T('progress.tasks'), 'aria-valuemin': '0', 'aria-valuemax': String(p.tasks.total), 'aria-valuenow': String(p.tasks.done) },
+              h('i', { style: `width: ${p.tasks.percent}%` })),
+            h('span', null, T('progress.tasks'))),
+          h('div', { class: 'figure' },
+            h('span', { class: `tag${run.tone ? ` t-${run.tone}` : ''}` }, run.text),
+            h('span', null, since ? `${T('progress.run')} · ${T('since')} ${since}` : T('progress.run'))),
+          h('div', { class: 'figure' }, h('b', null, String(p.decisions.open)), h('span', null, T('progress.decisions'))),
+          h('div', { class: 'figure' }, h('b', { class: p.followups.due ? 'warn' : '' }, String(p.followups.due)), h('span', null, T('progress.followups'))))),
+      p.next.length ? h('div', { class: 'next' },
+        h('div', { class: 'next-head' },
+          h('span', { id: 'next-head' }, T('progress.next')),
+          canToggle ? h('button', { class: 'link-btn', id: 'next-toggle', type: 'button', 'aria-expanded': String(!collapsed), 'aria-controls': 'next-list',
+            on: { click: () => { state.nextOpen = !state.nextOpen; state.focus = 'next-toggle'; render(); } } }, collapsed ? `${T('progress.more')} (${p.next.length})` : T('progress.less')) : null),
+        h('ol', { id: 'next-list', class: collapsed ? 'one' : '', 'aria-labelledby': 'next-head' }, (collapsed ? p.next.slice(0, 1) : p.next).map(line => h('li', null, line)))) : null);
+  }
+
+  function boardView(all, groups, covered) {
+    const names = B.sessionNames(all, state.sessions);
+    const blockingOpen = groups.blocking.filter(c => c.status === 'open').length;
+    const waiting = blockingOpen + groups.confirm.filter(c => c.status === 'open').length;
+    const notice = state.notice === 'loading' ? T('loading') : state.notice === 'unreachable' ? T('unreachable') : state.notice === 'unavailable' ? T('unavailable') : '';
+    const narrow = isNarrow();
+    const tab = B.PANELS.includes(state.tab) ? state.tab : B.defaultTab(groups);
+    return h('div', { class: 'wrap', inert: covered },
+      h('header', { class: 'top' },
+        h('div', { class: 'title-row' },
+          h('h1', null, state.project ? `${state.project} · ${T('title')}` : T('title')),
+          h('div', { class: 'top-actions' },
+            h('div', { class: 'tally' },
+              h('span', { class: `stat${blockingOpen ? ' hot' : ''}` }, h('b', null, String(groups.blocking.length)), h('span', null, T('blocking'))),
+              h('span', { class: 'stat' }, h('b', null, String(waiting)), h('span', null, T('status.open')))),
+            langSwitch())),
+        notice ? h('p', { class: `notice${state.notice === 'loading' ? '' : ' warn'}`, role: 'status' }, notice) : null,
+        state.readOnly ? h('p', { class: 'notice warn' }, T('readonly')) : null,
+        names.length ? h('div', { class: 'chips', role: 'group', 'aria-label': T('sessions') },
+          h('button', { class: 'chip', id: 'filter-all', type: 'button', 'aria-pressed': state.filter ? 'false' : 'true', on: { click: () => { state.filter = ''; render(); } } }, T('all')),
+          names.map(name => h('button', { class: 'chip', id: `filter-${name}`, type: 'button', 'aria-pressed': state.filter === name ? 'true' : 'false', on: { click: () => { state.filter = state.filter === name ? '' : name; render(); } } }, name))) : null),
+      progressView(state.progress, narrow),
+      !all.length && state.notice !== 'loading' ? h('p', { class: 'empty all' }, T('empty.all')) : null,
+      narrow ? tabBar(groups, tab) : null,
+      h('div', { class: 'board' }, B.PANELS.map(zone => panelView(zone, groups[zone], narrow, zone === tab))));
+  }
+
+  function view() {
+    const all = cards();
+    const groups = B.group(all, state.filter);
+    const open = state.openId && state.cards.has(state.openId) ? state.cards.get(state.openId) : null;
+    return h('div', null, boardView(all, groups, Boolean(open || state.drawer)), drawerView(), open ? sheetView(open) : null);
+  }
+
+  function failed(error) {
+    if (error?.code === 'invalid_argument') state.readOnly = true;
+    state.error = error?.code === 'quota_exceeded' ? 'full' : 'writeFailed';
+  }
+
+  async function answer(card, verdict) {
+    if (state.busy) return;
+    const built = B.buildReply(card, state.drafts[card.id], verdict, new Date().toISOString());
+    if (!built.ok) { state.error = built.error; render(); return; }
+    state.busy = true; state.error = ''; render();
+    try {
+      await state.db.collection('replies').doc(card.id).set(built.reply);
+      await state.db.collection('cards').doc(card.id).update({ status: 'answered', changedAt: built.reply.changedAt });
+      state.editing.delete(card.id);
+    } catch (error) { failed(error); }
+    state.busy = false; render();
+  }
+
+  async function postBroadcast() {
+    if (state.busy) return;
+    const card = B.buildBroadcast(state.compose.text, state.compose.to, new Date(), Math.random);
+    if (!card) return;
+    state.busy = true; state.composeNote = ''; render();
+    try {
+      await state.db.collection('cards').doc(card.id).set(card);
+      state.compose = { text: '', to: [] }; state.composeNote = T('posted');
+    } catch (error) { failed(error); state.composeNote = T(state.error); }
+    state.busy = false; render();
+  }
+
+  function settle() {
+    if (Object.values(state.loaded).every(Boolean) && state.notice !== 'unavailable') state.notice = '';
+    render();
+  }
+
+  async function start() {
+    render();
+    const timer = setTimeout(() => { if (state.notice === 'loading') { state.notice = 'unreachable'; render(); } }, 10000);
+    const db = await globalThis.claude?.use?.('db');
+    if (!db) { clearTimeout(timer); state.notice = 'unavailable'; render(); return; }
+    state.db = db;
+    const fail = () => { clearTimeout(timer); state.notice = 'unreachable'; render(); };
+    const done = snap => { if (!snap.metadata?.fromCache) clearTimeout(timer); };
+    db.collection('cards').onSnapshot(snap => {
+      done(snap);
+      state.cards = new Map(snap.docs.map(doc => [doc.id, B.normalizeCard(doc.id, doc.data())]));
+      state.loaded.cards = true; settle();
+    }, fail);
+    db.collection('replies').onSnapshot(snap => {
+      state.replies = new Map(snap.docs.map(doc => [doc.id, doc.data() || {}]));
+      state.loaded.replies = true; settle();
+    }, fail);
+    db.collection('sessions').onSnapshot(snap => {
+      state.sessions = snap.docs.map(doc => doc.data() || {});
+      state.loaded.sessions = true; settle();
+    }, fail);
+    db.doc('meta/page').onSnapshot(snap => {
+      state.project = typeof snap.data()?.project === 'string' ? snap.data().project : '';
+      pageLang = typeof snap.data()?.lang === 'string' ? snap.data().lang : '';
+      applyLang();
+      render();
+    }, () => {});
+    db.doc('meta/progress').onSnapshot(snap => {
+      state.progress = B.normalizeProgress(snap.data());
+      render();
+    }, () => {});
+  }
+
+  applyLang();
+  start();
+})();
+</script>

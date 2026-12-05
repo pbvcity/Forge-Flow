@@ -33,7 +33,7 @@ Forge Flow's rules live in rules files: `Files and folders` and `Notifications` 
 node <this skill's directory>/../../cli/ff.mjs init --rules
 ```
 
-It lists each file with Forge Flow rules, its version, and the later changes that apply to it; when a file is behind, it also prints the current project sections in English. For each file with changes listed:
+It lists each file with Forge Flow rules, its version, and the later changes that apply to it, and each user rules file that has no Board section yet (propose the Board section from the setup skill, section 6, the same way); when a file is behind, it also prints the current project sections in English. For each file with changes listed:
 
 1. Read the file. Find the content that carries Forge Flow's rules, in whatever language and wording it uses now; it may be translated or adapted to the project.
 2. Compare its meaning with the changes listed and with the current sections. Note only rules that are missing or say something different; wording is not a difference.
@@ -44,8 +44,10 @@ It lists each file with Forge Flow rules, its version, and the later changes tha
 node <this skill's directory>/../../cli/ff.mjs init --rules --mark <file>
 ```
 
-Never change a user rules file outside the Forge Flow sections, and never mark a file the user has not decided on.
+Never change a user rules file outside the Forge Flow sections, and never mark a file the user has not decided on. After aligning a user rules file, refresh the board guide beside it: `node <this skill's directory>/../../cli/ff.mjs board guide --install`.
 
 ## 4. Report
 
 Say what was created, appended, or aligned, then run `node <this skill's directory>/../../cli/ff.mjs doctor` and report its `Files and folders`, `Notifications rule`, `Rules version`, and `Temp folder` lines. If a rules file is tracked by git, the changes are uncommitted: commit them through the project's normal flow. Start a new session to work under the aligned files.
+
+In a Claude Code interactive session, ask the user once whether to create a board for this project: a private claude.ai page where they answer what blocks the work and confirm provisional values, from a phone too. Create it with the `board` skill only on a yes. On other hosts, mention that a Claude Code session can create one later.

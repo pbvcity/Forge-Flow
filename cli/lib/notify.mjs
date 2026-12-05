@@ -7,6 +7,7 @@ import { followupLine, localDate, readFollowups } from './followups.mjs';
 import { latestRun, runIsLive } from './run.mjs';
 import { jsonFile } from './fsx.mjs';
 import { isAlive } from './proc.mjs';
+import { boardCounts, boardInfo, postCard } from './board.mjs';
 
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_DETAIL = 500;
@@ -50,10 +51,16 @@ export function redact(text) {
     .replace(/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_?KEY)[A-Z0-9_]*)(["']?)\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,}]+)/gi, '$1$2=[hidden]');
 }
 
-export function noticeText({ event, project, detail }, lang = 'en') {
+// The board link sits on its own last line, outside the length cap, so a long detail never cuts it off.
+export function noticeText({ event, project, detail, link }, lang = 'en') {
   const body = redact(detail).trim();
   const short = body.length > MAX_DETAIL ? `${body.slice(0, MAX_DETAIL)}…` : body;
-  return [`${project} @ ${hostname().split('.')[0]}: ${LABELS[lang][event] ?? event}`, short].filter(Boolean).join('\n');
+  return [`${project} @ ${hostname().split('.')[0]}: ${LABELS[lang][event] ?? event}`, short, link].filter(Boolean).join('\n');
+}
+
+// The project's board address, or '' without one; reading it never fails a notice.
+export function boardLink(cwd) {
+  try { return boardInfo(cwd)?.url ?? ''; } catch { return ''; }
 }
 
 async function post(url, body, fetcher, timeoutMs) {
@@ -225,7 +232,37 @@ export async function notifyRun(cwd, event, detail, { runId, env = process.env, 
       }
     }
   }
-  await sendNotice({ event, project: basename(cwd), detail }, { settings, home, fetcher }).catch(() => {});
+  await sendNotice({ event, project: basename(cwd), detail, link: boardLink(cwd) }, { settings, home, fetcher }).catch(() => {});
+}
+
+// Run cards reach the board queue whenever the project has a board, notification channels or not.
+// A failed post is logged beside notice failures and never reaches the run.
+// `card` is the fields, or a function of the board language (zh or en) for cards whose fixed text follows it.
+export async function postRunCard(cwd, event, card, { home = homedir() } = {}) {
+  try {
+    const info = boardInfo(cwd);
+    if (!info) return { skipped: 'no board' };
+    const fields = typeof card === 'function' ? card(info.lang) : card;
+    // Cards end up on a web page, so they get the same secret filter as notices.
+    const clean = { ...fields, title: redact(fields.title ?? ''), body: redact(fields.body ?? '') };
+    if (fields.items) clean.items = fields.items.map(item => ({ ...item, question: redact(item.question ?? '') }));
+    return { card: await postCard(cwd, { session: 'ff-run', ...clean }) };
+  } catch (error) {
+    logAttempt(home, { time: new Date().toISOString(), event, project: basename(cwd), channel: 'board', ok: false, error: redact(String(error?.message ?? error)) });
+    return { failed: true };
+  }
+}
+
+// One line of session context while the local board queue waits for a relay; '' otherwise.
+export function boardReminder(cwd) {
+  let counts;
+  try { counts = boardCounts(cwd); } catch { return ''; }
+  if (!counts.pending && !counts.replies) return '';
+  const parts = [
+    counts.pending ? `${counts.pending} unsent board ${counts.pending === 1 ? 'card' : 'cards'}` : '',
+    counts.replies ? `${counts.replies} board ${counts.replies === 1 ? 'reply' : 'replies'} to handle` : '',
+  ].filter(Boolean);
+  return `Forge Flow has ${parts.join(' and ')}. Relay them once from a Claude Code interactive session with the board skill (/ff:board); in any other host, tell the user that a Claude Code session needs to relay them.`;
 }
 
 export async function notify(args, cwd = process.cwd()) {
@@ -242,7 +279,7 @@ export async function notify(args, cwd = process.cwd()) {
     const detail = args.slice(wait ? 2 : 1).join(' ').trim();
     if (!detail) { console.error('usage: ff notify send [--await] <text>'); return 2; }
     if (!channels.length) { console.error('Notifications are off: nothing configured in ~/.ff/notify.env.'); return 1; }
-    const result = await sendNotice({ event: wait ? 'waiting' : 'message', project: basename(cwd), detail }, { settings });
+    const result = await sendNotice({ event: wait ? 'waiting' : 'message', project: basename(cwd), detail, link: boardLink(cwd) }, { settings });
     console.log(`Sent ${result.sent} of ${channels.length}.${result.failed.length ? ` Failed: ${result.failed.join(', ')}.` : ''}`);
     return result.sent ? 0 : 1;
   }

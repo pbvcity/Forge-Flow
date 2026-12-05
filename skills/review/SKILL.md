@@ -35,7 +35,7 @@ The lead is `roles.reviewer` in `~/.ff/config.json`, and `host` or an unset valu
 
 ## 3. Decide
 
-When reviewers disagree widely, the requirement is probably unclear: go back to the acceptance criteria instead of averaging or adding rounds. The lead reads the raw findings, applies the caps, and decides each one: block, fix now, defer, or reject with evidence. Other reviewers have no vote, and each of their findings gets a response. Do not rewrite their text. Check each finding against the source before acting. When you reject or defer a finding without high confidence, list it in your report to the user under a "Needs your look" item: what the issue is, where (`file:line` if known), and why you are unsure.
+When reviewers disagree widely, the requirement is probably unclear: go back to the acceptance criteria instead of averaging or adding rounds. The lead reads the raw findings, applies the caps, and decides each one: block, fix now, defer, or reject with evidence. Other reviewers have no vote, and each of their findings gets a response. Do not rewrite their text. Check each finding against the source before acting. When you reject or defer a finding without high confidence, list it in your report to the user under a "Needs your look" item: what the issue is, where (`file:line` if known), and why you are unsure. When the project has a board, also post them as one `confirm` card with an `ack` item each.
 
 ## 4. Write REVIEW.md
 

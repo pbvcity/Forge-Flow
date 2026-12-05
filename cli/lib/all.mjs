@@ -11,7 +11,7 @@ import { holdOn, parsePlan, readPlan, setBox, writePlan } from './plan.mjs';
 import { attempt, decisionLines, executorIsLive, invocation, latestRun, newId, runExcludes, runIsLive, workerPrompt } from './run.mjs';
 import { auditDiff } from './audit.mjs';
 import { stopFile, stoppedNote } from './stop.mjs';
-import { notifyRun } from './notify.mjs';
+import { notifyRun, postRunCard } from './notify.mjs';
 import { readDiff } from './diff.mjs';
 import { docsHints } from './docs.mjs';
 import { adjudicateReview, diagnoseFailure, redactSecrets, reviewChange } from './review.mjs';
@@ -321,13 +321,64 @@ function checkStop(run) {
   run.wake?.();
 }
 
-async function waitForProvider(run) {
+// Board cards beside the run notices. A lane child posts only its provider-limit pause, which its parent cannot see;
+// the parent's own reports carry stops, failures, phases and looks with merged states and copied evidence.
+// Fixed text follows the board language; what it quotes from the run (goals, titles, notes, paths) stays as written.
+const cardText = {
+  en: {
+    paused: task => `Run paused: provider limit during ${task}`,
+    waiting: minutes => `Provider limit. Waiting ${minutes} min, then retrying.`,
+    phase: phase => `Phase finished: ${phase}`,
+    phaseBody: ({ goal, phase, finished, phases, done, total, task }) => `${goal}: ${phase} (${finished}/${phases}; ${done}/${total} tasks). Last task: ${task}.`,
+    run: (status, goal) => `Run ${status}: ${goal}`,
+    status: status => status,
+    counts: (goal, status, done, total) => `${goal}: ${status}. ${done} of ${total} tasks done.`,
+    observer: 'All tasks passed; the exit condition needs your confirmation.',
+    unreviewed: ids => `Finished without review: ${ids}. Review them with ff review before merging.`,
+    looks: (count, ids) => `${count} review ${count === 1 ? 'item needs' : 'items need'} your look (${ids}).`,
+    report: (path, branch) => `Report: ${path}${branch ? `. Branch: ${branch}.` : ''}`,
+    look: (id, count) => `${id}: ${count} review ${count === 1 ? 'item needs' : 'items need'} your look`,
+    lookBody: (goal, id) => `${goal}, task ${id}.`,
+    adjudication: path => `Lead adjudication: ${path}`,
+    noStart: plan => `Run could not start: ${plan}`,
+    noStartBody: plan => `${plan}: the run could not start. The controller output says why.`,
+  },
+  zh: {
+    paused: task => `后台运行已暂停：${task} 遇到服务商额度限制`,
+    waiting: minutes => `服务商额度限制。等 ${minutes} 分钟后重试。`,
+    phase: phase => `阶段完成：${phase}`,
+    phaseBody: ({ goal, phase, finished, phases, done, total, task }) => `${goal}：${phase}（${finished}/${phases} 个阶段；${done}/${total} 个任务）。最后一个任务：${task}。`,
+    run: (status, goal) => `后台运行${status}：${goal}`,
+    status: status => ({ complete: '完成', 'needs review': '待核对', stopped: '已停止', incomplete: '未完成' })[status] ?? status,
+    counts: (goal, status, done, total) => `${goal}：${status}。${total} 个任务完成 ${done} 个。`,
+    observer: '所有任务都通过了；退出条件需要你确认。',
+    unreviewed: ids => `未经评审就完成：${ids}。合并前用 ff review 评审。`,
+    looks: (count, ids) => `${count} 条评审意见要你看一眼（${ids}）。`,
+    report: (path, branch) => `报告：${path}${branch ? `。分支：${branch}。` : ''}`,
+    look: (id, count) => `${id}：${count} 条评审意见要你看一眼`,
+    lookBody: (goal, id) => `${goal}，任务 ${id}。`,
+    adjudication: path => `主评审裁定：${path}`,
+    noStart: plan => `后台运行没能启动：${plan}`,
+    noStartBody: plan => `${plan}：后台运行没能启动，原因见控制器输出。`,
+  },
+};
+
+async function boardCard(run, event, build, task, { laneToo = false } = {}) {
+  if (process.env.FF_LANE && !laneToo) return;
+  await postRunCard(run.cwd, event, lang => ({ ...build(cardText[lang] ?? cardText.en), ref: `run ${run.id}${task ? ` ${task}` : ''}` }));
+}
+
+async function waitForProvider(run, task) {
   const schedule = run.config.run.limitWaitMinutes;
   if (run.limitWaits >= schedule.length) return false;
   const minutes = schedule[run.limitWaits++];
   run.current = `provider limit: waiting ${minutes} min`;
   save(run);
-  if (run.limitWaits === 1) await notifyRun(run.cwd, 'run-paused', `Provider limit. Waiting ${minutes} min, then retrying.`, { runId: run.id });
+  if (run.limitWaits === 1) {
+    const detail = `Provider limit. Waiting ${minutes} min, then retrying.`;
+    await boardCard(run, 'run-paused', t => ({ zone: 'fyi', title: t.paused(task.id), body: `${task.id} ${task.title}: ${t.waiting(minutes)}` }), task.id, { laneToo: true });
+    await notifyRun(run.cwd, 'run-paused', detail, { runId: run.id });
+  }
   if (run.stopRequested) return false;
   await new Promise(done => {
     const timer = setTimeout(done, minutes * 60000);
@@ -419,7 +470,7 @@ async function carryTask(run, task) {
         save(run);
         continue;
       }
-      if (await waitForProvider(run)) continue;
+      if (await waitForProvider(run, task)) continue;
       if (run.stopRequested) { settle(run, task, 'stopped', { note: run.stop, parked: await parkWork(run, task) }); return; }
       run.stop = 'The provider limit did not clear. Run ff run --all when quota returns.';
       settle(run, task, 'waiting', { note: last.note });
@@ -565,7 +616,9 @@ async function reportProgress(run, task) {
   if (!phase) return notice('task-done', `${task.id} ${task.title} (${done}/${tasks.length})`);
   if (!tasks.filter(item => item.phase === phase).every(item => item.done)) return;
   const finished = phases.filter(name => tasks.filter(item => item.phase === name).every(item => item.done)).length;
-  return notice('phase-done', `${phase} (${finished}/${phases.length}; ${done}/${tasks.length} tasks)`);
+  const detail = `${phase} (${finished}/${phases.length}; ${done}/${tasks.length} tasks)`;
+  await boardCard(run, 'phase-done', t => ({ zone: 'fyi', title: t.phase(phase), body: t.phaseBody({ goal: plan.goal || run.plan, phase, finished, phases: phases.length, done, total: tasks.length, task: `${task.id} ${task.title}` }) }), task.id);
+  return notice('phase-done', detail);
 }
 
 function nextTask(plan, run) {
@@ -656,7 +709,28 @@ async function finish(run) {
   run.current = '';
   save(run);
   const counts = `${states.filter(({ state }) => state.status === 'done').length} of ${states.length} tasks done.`;
-  await notifyRun(run.cwd, complete ? 'run-done' : run.stopRequested ? 'run-paused' : 'run-failed', [`${plan.goal || run.plan}: ${status}. ${counts}`, observer ? 'All tasks passed; the exit condition needs your confirmation.' : '', reviewNotice, lookNotice, run.stop].filter(Boolean).join('\n'), { runId: run.id });
+  const event = complete ? 'run-done' : run.stopRequested ? 'run-paused' : 'run-failed';
+  const detail = [`${plan.goal || run.plan}: ${status}. ${counts}`, observer ? 'All tasks passed; the exit condition needs your confirmation.' : '', reviewNotice, lookNotice, run.stop].filter(Boolean).join('\n');
+  const reportPath = join('.ff/runs', run.id, 'summary.md').replaceAll('\\', '/');
+  if (event !== 'run-done') {
+    const stuck = states.filter(({ state }) => !['done', 'not started', 'blocked'].includes(state.status)).map(({ task }) => task.id);
+    const doneCount = states.filter(({ state }) => state.status === 'done').length;
+    await boardCard(run, event, t => ({
+      zone: event === 'run-failed' ? 'blocking' : 'fyi', title: t.run(t.status(status), plan.goal || run.plan),
+      body: [t.counts(plan.goal || run.plan, t.status(status), doneCount, states.length), observer ? t.observer : '', unreviewed.length ? t.unreviewed(unreviewed.join(', ')) : '',
+        lookCount ? t.looks(lookCount, looks.map(look => look.id).join(', ')) : '', run.stop, t.report(reportPath, run.branch)].filter(Boolean).join('\n'),
+    }), stuck.join(','));
+  }
+  // One card per task in Needs your look, one acknowledgement per line, so each can be checked off.
+  for (const look of looks) {
+    const lines = look.items.map(item => String(item).trim()).filter(Boolean);
+    await boardCard(run, 'needs-look', t => ({
+      zone: 'confirm', title: t.look(look.id, lines.length),
+      body: [t.lookBody(plan.goal || run.plan, look.id), look.adjudication ? t.adjudication(look.adjudication) : '', t.report(reportPath, run.branch)].filter(Boolean).join('\n'),
+      items: lines.map(line => ({ kind: 'ack', question: line })),
+    }), look.id);
+  }
+  await notifyRun(run.cwd, event, detail, { runId: run.id });
   return complete ? 0 : 1;
 }
 
@@ -747,6 +821,7 @@ export async function runAll(args, root, cwd = process.cwd()) {
       if (branch.stdout.trim() !== run.branch) throw new Error('Cannot adopt lanes: run branch changed; work left intact.');
       recoverPlan(run, adopted);
     } else if (!await openWorktree(run, last?.kind === 'plan' && last.status === 'running' && last.plan === run.plan ? last : null)) {
+      await boardCard(run, 'run-failed', t => ({ zone: 'blocking', title: t.noStart(options.plan), body: t.noStartBody(options.plan) }));
       await notifyRun(cwd, 'run-failed', `${options.plan}: the run could not start.`, { runId: run.id });
       return 1;
     }

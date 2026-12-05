@@ -20,6 +20,7 @@ import { cleanup } from './lib/cleanup.mjs';
 import { wt } from './lib/worktree.mjs';
 import { followups } from './lib/followups.mjs';
 import { agents } from './lib/agents.mjs';
+import { board } from './lib/board.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -28,6 +29,7 @@ const commands = {
   init,
   status: args => status(process.cwd(), args),
   followups,
+  board,
   agents: args => agents(args, root),
   stop,
   wait,

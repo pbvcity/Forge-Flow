@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from './proc.mjs';
@@ -12,6 +12,7 @@ import { initState } from './init.mjs';
 import { RULES_VERSION, rulesFiles } from './rules.mjs';
 import { agentsStatus, autoSyncAgents } from './agents.mjs';
 import { familyReport, seenFile } from './codexmodels.mjs';
+import { boardFile, boardInfo } from './board.mjs';
 
 export function modelFamily(model, vendor) {
   if (/gpt|codex|^o[134](?:-|$)/i.test(model)) return 'openai';
@@ -54,6 +55,15 @@ export function codexModelLines(options) {
   }
   for (const [file, { client, items }] of behind) lines.push(`  ${file}${client ? ` (written by Codex ${client})` : ''} lists only ${items.join(', ')}; ff keeps the newer models from ${seenFile(options?.home)}`);
   return lines;
+}
+
+// No board is a normal state; only a board file that exists but cannot be read is worth fixing.
+export function boardState(cwd) {
+  try {
+    const info = boardInfo(cwd), file = boardFile(cwd);
+    if (info) return `${info.url} (page version ${info.pageVersion ?? 'unknown'})`;
+    return existsSync(file) ? `cannot read ${file}; fix it, or recreate the board with /ff:board in a Claude Code session` : 'none (optional; /ff:board in a Claude Code session creates one)';
+  } catch (error) { return `unknown (${error.message})`; }
 }
 
 export function loginEvidence(name, env = process.env, home = homedir(), platform = process.platform) {
@@ -137,6 +147,7 @@ export async function doctor(cwd = process.cwd()) {
   console.log(`Codex agents: ${agentsStatus()}`);
   for (const line of codexModelLines()) console.log(line);
   console.log(`Notifications: ${notifyChannels(notifySettings()).join(', ') || 'off'}`);
+  console.log(`Board: ${boardState(cwd)}`);
   console.log(`Branch protection: ${await protectionState(cwd)}`);
   const builder = resolveBuilder(config);
   console.log(`Fallback: ${config.roles.fallback || 'none'}${config.roles.fallback && !resolveBuilder(config, config.roles.fallback).cmd ? ' (unavailable)' : ''}`);

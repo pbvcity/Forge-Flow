@@ -55,6 +55,8 @@ Not doing: <what is out of scope, and optional items left out>
 
 Record business details you choose in `DECISIONS.md`, not here, so they reach the list the user confirms.
 
+When the project has a board (`ff board` prints a link), also put each "Needs a person" item and each open direction choice on it with the `board` skill: one card per set of decisions the user can make together, `blocking` when it holds tasks, `confirm` otherwise.
+
 Omit `Executor:` to use `roles.builder`. A task's `Executor:` overrides that default; unknown executors produce a plan note and hold only that task. `roles.fallback` is empty by default. When configured, it becomes the run's builder only after a provider limit; a failed attempt is diagnosed by the reviewer and retried by the same builder. Further limits use the existing wait schedule. Reports name the executor used.
 
 - Each task has at least one `Accept:` command that exits non-zero on failure. Run it now if it can run, so you know it is well formed.

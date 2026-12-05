@@ -5,7 +5,7 @@ import { readConfig } from './config.mjs';
 import { excludeGitEntries, git } from './git.mjs';
 import { planningDir, tempDir, worktreeRoot } from './paths.mjs';
 import { runExcludes } from './run.mjs';
-import { RULES_VERSION, fileRulesVersion, markRules, rulesFiles, rulesMarker, staleRules } from './rules.mjs';
+import { RULES_VERSION, fileRulesVersion, markRules, rulesFiles, rulesMarker, staleRules, userRulesWithoutBoard } from './rules.mjs';
 
 const nameOf = (cwd, path) => relative(cwd, path).replaceAll('\\', '/');
 function readOptional(path) {
@@ -60,6 +60,7 @@ function rulesCommand(args, cwd) {
   }
   const files = rulesFiles(cwd);
   console.log(`Current rules version: ${RULES_VERSION}`);
+  for (const file of userRulesWithoutBoard()) console.log(`${file.label} (user, ${file.path}): no Board section yet; propose the one in the setup skill, section 6.`);
   if (!files.length) { console.log('No rules file holds Forge Flow rules here.'); return 0; }
   for (const file of files) {
     console.log(`\n${file.label} (${file.scope}, ${file.path}): rules ${file.version}${file.changes.length ? '' : ', aligned'}`);

@@ -42,7 +42,7 @@ In any new session, on any host:
 node <this skill's directory>/../../cli/ff.mjs status
 ```
 
-Then read `PLAN.md` and `git log`, and check open PRs and worktrees before starting anything. If a run is live, leave its worktree alone; editing `PLAN.md` is how to change course mid-run. If it ended, read `.ff/runs/<id>/summary.md`. Its task rows name the ladder each task went through, such as `diagnosed: slip; consulted: slip; 3 attempts`, and the diagnosis and consult files under `.ff/runs/<id>/`. Decide what to do about failed and held tasks, edit the plan if needed, and run again: done tasks are skipped and failed tasks get a fresh try.
+Then read `PLAN.md` and `git log`, and check open PRs and worktrees before starting anything. In a project with a board, relay with the `board` skill from a Claude Code session before deciding: the user's replies may unblock held tasks, and the run's own cards wait in the queue until relayed. If a run is live, leave its worktree alone; editing `PLAN.md` is how to change course mid-run. If it ended, read `.ff/runs/<id>/summary.md`. Its task rows name the ladder each task went through, such as `diagnosed: slip; consulted: slip; 3 attempts`, and the diagnosis and consult files under `.ff/runs/<id>/`. Decide what to do about failed and held tasks, edit the plan if needed, and run again: done tasks are skipped and failed tasks get a fresh try.
 
 ## 4. Without the tool
 
