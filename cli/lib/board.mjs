@@ -1,6 +1,6 @@
-import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,10 +121,9 @@ function transcriptTitle(home, sessionId) {
 
 export function sessionName(cwd = process.cwd(), explicit, options = {}) {
   const preferred = [explicit, process.env.FF_BOARD_SESSION].map(name => String(name ?? '').trim()).find(Boolean);
-  if (preferred) return preferred;
   const sessionId = Object.hasOwn(options, 'sessionId') ? options.sessionId : process.env.CLAUDE_CODE_SESSION_ID;
-  const title = transcriptTitle(options.home ?? homedir(), sessionId);
-  return title || gitLine(cwd, ['branch', '--show-current']) || 'default';
+  const name = preferred || transcriptTitle(options.home ?? homedir(), sessionId) || gitLine(cwd, ['branch', '--show-current']) || 'default';
+  return name === 'user' || name === 'all' ? `${name}-session` : name;
 }
 
 function newCardId(root, now) {
@@ -222,16 +221,17 @@ export function pendingCards(cwd = process.cwd()) {
   });
 }
 
-// Reply entries come as the reply itself or as a database row { id, data, version?, updatedAt? }.
-function unwrap(entry) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { error: 'not a reply object' };
-  if (entry.cardId === undefined && entry.data && typeof entry.data === 'object') {
-    const reply = { ...entry.data };
-    if (reply.cardId !== undefined && entry.id !== undefined && reply.cardId !== entry.id) return { id: reply.cardId, error: `row id ${entry.id} does not match cardId ${reply.cardId}` };
-    reply.cardId ??= entry.id;
-    return { reply };
+// Saved entries come as the document itself or as a database row { id, data, version?, updatedAt? }.
+function unwrap(entry, idField, kind) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { error: `not a ${kind} object` };
+  if ((idField === 'id' || entry[idField] === undefined) && entry.data && typeof entry.data === 'object') {
+    const data = { ...entry.data };
+    const id = data[idField];
+    if (id !== undefined && entry.id !== undefined && id !== entry.id) return { id, error: `row id ${entry.id} does not match ${idField} ${id}` };
+    data[idField] ??= entry.id;
+    return { data };
   }
-  return { reply: { ...entry } };
+  return { data: { ...entry } };
 }
 
 // Each reply is judged against the card this machine sent; only the offending reply is dropped.
@@ -266,16 +266,16 @@ export function checkReply(root, reply) {
   return { card, reply: { ...reply, answers: checked }, notes };
 }
 
-function readReplies(path) {
+function readEntries(path, kind) {
   const entries = [];
   let names;
-  // A pull that matched nothing may leave no folder behind: zero replies. A missing .json file is a mistake.
+  // A query that matched nothing may leave no folder behind. A missing .json file is a mistake.
   try { names = readdirSync(path).filter(name => name.toLowerCase().endsWith('.json')).sort(); } catch (error) { if (error.code === 'ENOENT' && !path.toLowerCase().endsWith('.json')) return entries; if (error.code !== 'ENOTDIR') throw error; }
   for (const [source, file] of names ? names.map(name => [name, join(path, name)]) : [[basename(path), path]]) {
     let value;
     try { value = JSON.parse(readFileSync(file, 'utf8')); }
     catch (error) {
-      if (!names) throw new Error(`Cannot read replies from ${path}: ${error.message}`);
+      if (!names) throw new Error(`Cannot read ${kind} from ${path}: ${error.message}`);
       entries.push({ source, error: `cannot read: ${error.message}` });
       continue;
     }
@@ -287,15 +287,15 @@ function readReplies(path) {
 const replyTime = reply => Date.parse(reply.changedAt ?? reply.answeredAt ?? '') || 0;
 
 export async function receiveReplies(cwd, path, now = Date.now()) {
-  const entries = readReplies(resolve(cwd, path));
+  const entries = readEntries(resolve(cwd, path), 'replies');
   const root = await prepare(cwd);
   const received = [], dropped = [], skipped = [], latest = new Map();
   for (const { source, entry, error } of entries) {
     if (error) { dropped.push({ id: null, source, reason: error }); continue; }
-    const unwrapped = unwrap(entry);
+    const unwrapped = unwrap(entry, 'cardId', 'reply');
     if (unwrapped.error) { dropped.push({ id: unwrapped.id ?? null, source, reason: unwrapped.error }); continue; }
-    const result = checkReply(root, unwrapped.reply);
-    if (result.error) { dropped.push({ id: unwrapped.reply.cardId ?? null, source, reason: result.error }); continue; }
+    const result = checkReply(root, unwrapped.data);
+    if (result.error) { dropped.push({ id: unwrapped.data.cardId ?? null, source, reason: result.error }); continue; }
     const previous = latest.get(result.reply.cardId);
     if (!previous || replyTime(result.reply) >= replyTime(previous.reply)) latest.set(result.reply.cardId, result);
   }
@@ -392,17 +392,22 @@ function versionMap(args) {
 export function pushPayload(cwd, args = []) {
   const versions = versionMap(args), root = boardRoot(cwd), cards = pendingCards(cwd), sent = new Set(listIds(root, 'sent'));
   for (const id of versions.keys()) if (!cards.some(card => card.id === id)) throw new Error(`${id} is not in the outbox.`);
-  const ready = [], needVersion = [];
-  for (const card of cards) {
-    const write = { op: 'set', collection: 'cards', doc_id: card.id, file_path: card.file };
-    if (versions.has(card.id)) ready.push({ ...write, if_version: versions.get(card.id) });
-    else if (sent.has(card.id)) needVersion.push(card.id);
-    else ready.push(write);
+  const changedAt = new Date().toISOString();
+  const writes = [], needVersion = [];
+  let more = 0;
+  for (const { file, ...card } of cards) {
+    const version = versions.get(card.id);
+    if (version === undefined && sent.has(card.id)) { needVersion.push(card.id); continue; }
+    if (writes.length === MAX_WRITES) { more++; continue; }
+    try { atomicWrite(file, `${JSON.stringify({ ...card, changedAt }, null, 2)}\n`); }
+    catch (error) { console.error(`- ${card.id}: cannot refresh changedAt: ${error.message}`); continue; }
+    const write = { op: 'set', collection: 'cards', doc_id: card.id, file_path: file };
+    if (version !== undefined) write.if_version = version;
+    writes.push(write);
   }
-  const writes = ready.slice(0, MAX_WRITES);
   const result = { payload: writes.length ? withUrl(cwd, { action: 'batch', writes }) : null, ids: writes.map(write => write.doc_id), needVersion };
   if (needVersion.length) result.versionQuery = withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['id', 'in', needVersion]] } });
-  if (ready.length > MAX_WRITES) result.more = `${ready.length - MAX_WRITES} more cards wait. After this batch, run ff board sent with these ids, then ff board push again.`;
+  if (more) result.more = `${more} more cards wait. After this batch, run ff board sent with these ids, then ff board push again.`;
   return result;
 }
 
@@ -420,6 +425,80 @@ export function repliesQuery(cwd, ids, { out } = {}) {
     payload: withUrl(cwd, { action: 'query', collection: 'replies', query: { where: [['cardId', 'in', ids]], limit: Math.min(1000, Math.max(ids.length, 1)) }, out_dir: dir }),
     receive: join(dir, 'replies'),
   };
+}
+
+// Session names may contain path separators, and case alone can distinguish two sessions.
+const messageKey = name => createHash('sha256').update(name).digest('hex').slice(0, 16);
+const lastMessageCheck = (root, key) => jsonFile(join(boardDir(root, 'seen'), `${key}.json`));
+const MESSAGE_OVERLAP = 10 * 60 * 1000;
+const MESSAGE_PAGE_SIZE = 200;
+
+async function messagesQuery(cwd, { session }) {
+  const name = sessionName(cwd, session), root = await prepare(cwd), key = messageKey(name);
+  const check = lastMessageCheck(root, key);
+  const now = Date.now();
+  const since = new Date(check?.changedAt ? Date.parse(check.changedAt) - MESSAGE_OVERLAP : now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const dir = join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'messages', key);
+  const cards = join(dir, 'cards'), sessionFile = join(dir, 'session.json');
+  const output = lstatSync(cards, { throwIfNoEntry: false });
+  if (output && !output.isDirectory()) throw new Error(`Board messages output is not a directory: ${cards}`);
+  if (output && existsSync(sessionFile)) {
+    for (const entry of readdirSync(cards, { withFileTypes: true })) {
+      if (entry.name.toLowerCase().endsWith('.json') && !entry.isDirectory()) unlinkSync(join(cards, entry.name));
+    }
+  }
+  atomicWrite(sessionFile, `${JSON.stringify({ session: name })}\n`);
+  if (!check) writeEntry(root, 'seen', key, { firstCheckAt: new Date(now).toISOString(), changedAt: null, ids: {} });
+  // Leave room for new cards after the rows already read inside the overlap.
+  const limit = Math.min(1000, MESSAGE_PAGE_SIZE + Object.keys(check?.ids ?? {}).length);
+  return {
+    payload: withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['changedAt', '>', since]], orderBy: [['changedAt', 'asc']], limit }, out_dir: dir }),
+    next: cards,
+  };
+}
+
+async function readMessages(cwd, path, session) {
+  const input = resolve(cwd, path);
+  const metadata = jsonFile(join(input, 'session.json'));
+  const saved = metadata ?? (basename(input) === 'cards' ? jsonFile(join(dirname(input), 'session.json')) : null);
+  const name = sessionName(cwd, session ?? saved?.session), key = messageKey(name);
+  const entries = readEntries(metadata ? join(input, 'cards') : input, 'messages');
+  const root = entries.length || saved ? await prepare(cwd) : boardRoot(cwd);
+  const lastCheck = lastMessageCheck(root, key);
+  const firstCheckAt = lastCheck ? lastCheck.firstCheckAt : new Date().toISOString();
+  const firstCheckTime = Date.parse(firstCheckAt);
+  let changedAt = lastCheck?.changedAt ?? null;
+  const previous = changedAt === null ? -Infinity : Date.parse(changedAt);
+  const windowStart = previous - MESSAGE_OVERLAP;
+  let latest = previous;
+  const ids = new Map(Object.entries(lastCheck?.ids ?? {}));
+  let newCards = 0;
+  const messages = [];
+  for (const { source, entry, error } of entries) {
+    const { data: card, error: problem } = error ? { error } : unwrap(entry, 'id', 'card');
+    const time = typeof card?.changedAt === 'string' ? Date.parse(card.changedAt) : NaN;
+    if (problem || !Number.isFinite(time) || typeof card.id !== 'string' || !card.id) {
+      console.error(`- ${source}: ${problem ?? (!Number.isFinite(time) ? 'invalid changedAt' : 'invalid id')}`);
+      continue;
+    }
+    if (time > latest) { latest = time; changedAt = card.changedAt; }
+    if (time <= windowStart || ids.has(card.id)) continue;
+    ids.set(card.id, time);
+    newCards++;
+    if (card.zone !== 'broadcast' || card.status === 'withdrawn' || card.status === 'done' || card.from === name) continue;
+    const targets = card.sessions;
+    if (!Array.isArray(targets) || !targets.some(target => target === name || target === 'all')) continue;
+    let tag = `[info from ${oneLine(card.from)}]`;
+    if (card.from === 'user' && card.machine == null) {
+      tag = time <= firstCheckTime ? `[standing instruction from user, ${new Date(time).toISOString().slice(0, 10)}]` : '[instruction from user]';
+    }
+    messages.push({ time, line: `${tag} ${oneLine(card.id)} ${oneLine(card.title)} | ${clip(oneLine(card.body), 500)}` });
+  }
+  console.log(messages.length ? messages.sort((a, b) => a.time - b.time).map(message => message.line).join('\n') : 'No new messages.');
+  if (newCards || latest > previous) {
+    writeEntry(root, 'seen', key, { firstCheckAt, changedAt, ids: Object.fromEntries([...ids].filter(([, time]) => time > latest - MESSAGE_OVERLAP)) });
+  }
+  if (newCards >= MESSAGE_PAGE_SIZE) console.log('More messages may be waiting. Run ff board messages again.');
 }
 
 export function statusPayload(cwd, args, status, now = Date.now()) {
@@ -461,7 +540,7 @@ export async function progressPayload(cwd, { ifVersion, ...options } = {}) {
   return withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'progress', data: await progressData(cwd, options), ...(ifVersion ? { if_version: ifVersion } : {}) });
 }
 
-const usage = 'usage: ff board [post|withdraw|pending|sent|receive|replies|done|page|link|push|pull|replies-query|claim|close|progress|from-decisions|from-plan|apply|guide]';
+const usage = 'usage: ff board [post|withdraw|pending|sent|receive|replies|done|page|link|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
 const postFlags = { '--zone': 'zone', '--title': 'title', '--body': 'body', '--session': 'session', '--to': 'to', '--due': 'due', '--urgency': 'urgency', '--ref': 'ref', '--json': 'json' };
 
 function parsePost(args) {
@@ -526,8 +605,8 @@ export async function board(args = [], cwd = process.cwd()) {
   if (command === undefined) {
     const info = boardInfo(cwd), counts = boardCounts(cwd), file = boardFile(cwd);
     if (info) console.log(`Board: ${info.url} (page version ${info.pageVersion ?? 'unknown'})`);
-    else if (existsSync(file)) console.log(`Cannot read the board address from ${file}. Fix it, or recreate the board with /ff:board in a Claude Code session.`);
-    else console.log('No board yet. Create one with /ff:board in a Claude Code session.');
+    else if (existsSync(file)) console.log(`Cannot read the board address from ${file}. Fix it and try again.`);
+    else console.log('No board yet.');
     // The relay collects only cards whose machine matches this name, so it must be the value postCard writes.
     console.log(`Machine: ${hostname()}`);
     console.log(`Session: ${sessionName(cwd)}`);
@@ -612,6 +691,17 @@ export async function board(args = [], cwd = process.cwd()) {
     const { options, positional } = flags(rest, ['--out'], command);
     if (!positional.length) throw new Error('usage: ff board replies-query <id...> [--out <dir>]');
     printJson(repliesQuery(cwd, [...new Set(positional.map(checkId))], options));
+    return 0;
+  }
+  if (command === 'messages') {
+    const { options } = flags(rest, ['--session'], command, 0);
+    printJson(await messagesQuery(cwd, options));
+    return 0;
+  }
+  if (command === 'messages-read') {
+    const { options, positional } = flags(rest, ['--session'], command);
+    if (positional.length !== 1) throw new Error('usage: ff board messages-read <file or directory> [--session <name>]');
+    await readMessages(cwd, positional[0], options.session);
     return 0;
   }
   if (command === 'claim' || command === 'close') {

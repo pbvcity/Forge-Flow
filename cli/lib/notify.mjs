@@ -253,8 +253,9 @@ export async function postRunCard(cwd, event, card, { home = homedir() } = {}) {
   }
 }
 
-// One line of session context while the local board queue waits for a relay; '' otherwise.
+// One line of session context when a linked board has cards or replies waiting for a relay.
 export function boardReminder(cwd) {
+  if (!boardLink(cwd)) return '';
   let counts;
   try { counts = boardCounts(cwd); } catch { return ''; }
   if (!counts.pending && !counts.replies) return '';

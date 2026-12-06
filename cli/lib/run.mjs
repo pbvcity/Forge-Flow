@@ -57,12 +57,13 @@ export function decisionLines(cwd) {
   return [`Business decisions: ${open.length} open — confirm these before going live.`, ...open.map(item => `- [ ] ${item}`)];
 }
 
-// Only a project with a board or a non-empty queue gets the line; a read error stays silent like the cleanup hint.
+// Only a project with a board gets the line; a read error stays silent like the cleanup hint.
 function boardLine(cwd) {
   try {
-    const info = boardInfo(cwd), counts = boardCounts(cwd);
-    if (!info && !counts.pending && !counts.replies) return '';
-    return `Board: ${info ? info.url : 'none yet (create one with /ff:board in a Claude Code session)'}; ${counts.pending} unsent ${counts.pending === 1 ? 'card' : 'cards'}, ${counts.replies} ${counts.replies === 1 ? 'reply' : 'replies'} to handle`;
+    const info = boardInfo(cwd);
+    if (!info) return '';
+    const counts = boardCounts(cwd);
+    return `Board: ${info.url}; ${counts.pending} unsent ${counts.pending === 1 ? 'card' : 'cards'}, ${counts.replies} ${counts.replies === 1 ? 'reply' : 'replies'} to handle`;
   } catch { return ''; }
 }
 

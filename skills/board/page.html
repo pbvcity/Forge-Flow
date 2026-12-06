@@ -1,6 +1,6 @@
 <title>__FF_PROJECT__ board</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="ff-board-version" content="7">
+<meta name="ff-board-version" content="8">
 <style>
 /* Layout: zones are panels side by side across the canvas on wide screens (Blocking first and widest);
    below 720px a tab bar switches between them. Card detail opens as a side drawer, full screen on phones.
@@ -349,9 +349,9 @@ const FFBoard = (() => {
       unavailable: 'The board data is not available in this view.', readonly: 'You can read this board but not answer on it.',
       blocking: 'Blocking', confirm: 'To confirm', fyi: 'For your information', broadcast: 'Broadcasts', handled: 'Handled',
       'hint.blocking': 'Work waits on these.', 'hint.confirm': 'Agents continue with the provisional values until you confirm.',
-      'hint.fyi': 'Read when convenient.', 'hint.broadcast': 'Notes shared across sessions.',
+      'hint.fyi': 'Read when convenient.', 'hint.broadcast': 'Your bulletin board for every session: post a rule once and they all see it.',
       empty: 'Nothing here.', answeredWaiting: 'Answered, waiting for the agent', 'empty.all': 'No cards yet. Agents post here with ff board post.',
-      all: 'All', from: 'from', due: 'due', overdue: 'overdue', item: 'item', items: 'items',
+      all: 'All', from: 'from', fromYou: 'from you', due: 'due', overdue: 'overdue', item: 'item', items: 'items',
       'status.open': 'open', 'status.answered': 'answered', 'status.claimed': 'being applied', 'status.done': 'done', 'status.withdrawn': 'withdrawn',
       back: 'Back', send: 'Send answers', sendBack: 'Send back', read: 'Mark as read', change: 'Change answer',
       useProvisional: 'Use current values', now: 'current', note: 'Note (optional)', cardNote: 'Note for the agent (optional)',
@@ -374,18 +374,18 @@ const FFBoard = (() => {
       title: '看板', loading: '正在载入看板…', unreachable: '暂时连不上看板数据，内容可能不是最新的。',
       unavailable: '这个视图里用不了看板数据。', readonly: '你可以查看这个看板，但不能在上面回复。',
       blocking: '阻塞待回复', confirm: '待确认', fyi: '知会', broadcast: '广播', handled: '已处理',
-      'hint.blocking': '不回复，工作就停在这里。', 'hint.confirm': '确认之前，智能体先按当前值继续做。',
-      'hint.fyi': '有空看一眼即可。', 'hint.broadcast': '各会话之间共享的消息。',
-      empty: '暂无。', answeredWaiting: '已回复，等智能体处理', 'empty.all': '还没有卡片。智能体用 ff board post 挂上来。',
-      all: '全部', from: '来自', due: '截止', overdue: '已过期', item: '项', items: '项',
+      'hint.blocking': '不回复，工作就停在这里。', 'hint.confirm': '确认之前，agent 先按当前值继续做。',
+      'hint.fyi': '有空看一眼即可。', 'hint.broadcast': '你和所有会话的公告板：一个口径发一次，大家都会看到。',
+      empty: '暂无。', answeredWaiting: '已回复，等 agent 处理', 'empty.all': '还没有卡片。agent 用 ff board post 挂上来。',
+      all: '全部', from: '来自', fromYou: '来自 你', due: '截止', overdue: '已过期', item: '项', items: '项',
       'status.open': '待处理', 'status.answered': '已回复', 'status.claimed': '处理中', 'status.done': '已完成', 'status.withdrawn': '已撤回',
       back: '返回', send: '提交回复', sendBack: '打回', read: '标为已读', change: '修改回复',
-      useProvisional: '全部用当前值', now: '当前值', note: '备注（可选）', cardNote: '给智能体的备注（可选）',
+      useProvisional: '全部用当前值', now: '当前值', note: '备注（可选）', cardNote: '给 agent 的备注（可选）',
       reasonNeeded: '请写明打回的原因。', missing: '请先回答每一项。',
-      yes: '是', no: '否', ack: '知道了', yourAnswer: '你的回复', waiting: '已提交，智能体下次查看时会读到。',
+      yes: '是', no: '否', ack: '知道了', yourAnswer: '你的回复', waiting: '已提交，agent 下次查看时会读到。',
       compose: '发给会话', composeHint: '选中的会话下次查看看板时会看到。',
       to: '发给', post: '发出', posted: '已发出。', writeFailed: '保存失败。请检查网络后重试。',
-      full: '看板已满，请让智能体清理已处理的卡片。', ref: '来源', withdrawnNote: '智能体已撤回这张卡。',
+      full: '看板已满，请让 agent 清理已处理的卡片。', ref: '来源', withdrawnNote: 'agent 已撤回这张卡。',
       'tab.blocking': '阻塞', 'tab.confirm': '待确认', 'tab.fyi': '知会', 'tab.broadcast': '广播', 'tab.handled': '已处理',
       'hint.handled': '已关闭的卡片，最新的在前。', 'empty.blocking': '没有被阻塞的工作。',
       zones: '看板分区', sessions: '按会话筛选',
@@ -582,6 +582,8 @@ const FFBoard = (() => {
     };
   }
 
+  function senderLabel(lang, from) { return from === 'user' ? t(lang, 'fromYou') : `${t(lang, 'from')} ${from}`; }
+
   function dueLabel(lang, due, nowMs) {
     const at = time(due);
     if (at == null) return null;
@@ -638,7 +640,7 @@ const FFBoard = (() => {
     return { tag, props: props || {}, children: children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false) };
   }
 
-  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, h };
+  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, h };
 })();
 globalThis.FFBoard = FFBoard;
 </script>
@@ -735,7 +737,7 @@ globalThis.FFBoard = FFBoard;
       preview ? h('span', { class: 'preview' }, preview) : null,
       h('span', { class: 'meta' },
         showZone ? h('span', { class: 'zone-name' }, T(card.zone)) : null,
-        card.from ? h('span', null, `${T('from')} ${card.from}`) : null,
+        card.from ? h('span', null, B.senderLabel(lang, card.from)) : null,
         card.items.length ? h('span', null, `${card.items.length} ${T(card.items.length === 1 ? 'item' : 'items')}`) : null,
         due ? h('span', { class: due.over && card.status === 'open' ? 'over' : '' }, due.text) : null,
         reply && card.status === 'answered' ? h('span', null, T('waiting')) : null));
@@ -973,7 +975,7 @@ globalThis.FFBoard = FFBoard;
           h('h1', { id: 'sheet-title' }, card.title),
           h('div', { class: 'meta' },
             statusTag(card),
-            card.from ? h('span', null, `${T('from')} ${card.from}`) : null,
+            card.from ? h('span', null, B.senderLabel(lang, card.from)) : null,
             (() => { const due = B.dueLabel(lang, card.due, Date.now()); return due ? h('span', { class: due.over ? 'over' : '' }, due.text) : null; })(),
             card.ref ? h('span', null, `${T('ref')}: ${card.ref}`) : null),
           card.body ? h('p', { class: 'text' }, card.body) : null,

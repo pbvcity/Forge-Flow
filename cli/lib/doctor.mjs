@@ -62,7 +62,7 @@ export function boardState(cwd) {
   try {
     const info = boardInfo(cwd), file = boardFile(cwd);
     if (info) return `${info.url} (page version ${info.pageVersion ?? 'unknown'})`;
-    return existsSync(file) ? `cannot read ${file}; fix it, or recreate the board with /ff:board in a Claude Code session` : 'none (optional; /ff:board in a Claude Code session creates one)';
+    return existsSync(file) ? `cannot read ${file}; fix it` : '';
   } catch (error) { return `unknown (${error.message})`; }
 }
 
@@ -147,7 +147,8 @@ export async function doctor(cwd = process.cwd()) {
   console.log(`Codex agents: ${agentsStatus()}`);
   for (const line of codexModelLines()) console.log(line);
   console.log(`Notifications: ${notifyChannels(notifySettings()).join(', ') || 'off'}`);
-  console.log(`Board: ${boardState(cwd)}`);
+  const board = boardState(cwd);
+  if (board) console.log(`Board: ${board}`);
   console.log(`Branch protection: ${await protectionState(cwd)}`);
   const builder = resolveBuilder(config);
   console.log(`Fallback: ${config.roles.fallback || 'none'}${config.roles.fallback && !resolveBuilder(config, config.roles.fallback).cmd ? ' (unavailable)' : ''}`);
