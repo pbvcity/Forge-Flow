@@ -55,7 +55,7 @@ Not doing: <what is out of scope, and optional items left out>
 
 Record business details you choose in `DECISIONS.md`, not here, so they reach the list the user confirms.
 
-When the project has a board (`ff board` prints a link), also put each "Needs a person" item and each open direction choice on it with the `board` skill: one card per set of decisions the user can make together, `blocking` when it holds tasks, `confirm` otherwise.
+When the project has a board (`ff board` prints a link), run `ff board from-plan` to draft the "Needs a person" items and open direction choices. Follow the `board` skill to triage, rewrite questions for the user, preview, and queue the reviewed draft with `ff board from-plan --apply <draft>`.
 
 Omit `Executor:` to use `roles.builder`. A task's `Executor:` overrides that default; unknown executors produce a plan note and hold only that task. `roles.fallback` is empty by default. When configured, it becomes the run's builder only after a provider limit; a failed attempt is diagnosed by the reviewer and retried by the same builder. Further limits use the existing wait schedule. Reports name the executor used.
 

@@ -1,15 +1,16 @@
-import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { atomicWrite, jsonFile } from './fsx.mjs';
 import { localDate } from './followups.mjs';
-import { planPath, planningFile } from './paths.mjs';
+import { planPath, planningFile, tempDir } from './paths.mjs';
 import {
-  boardDir, boardLang, boardRoot, clip, flags, listIds, listReplies, move, oneLine, postCard, prepare, rootConfig, shown,
+  boardDir, boardLang, boardRoot, cardBytes, cardLimits, cardPreview, chars, clip, flags, listIds, listReplies,
+  makeCard, move, normalizeItem, oneLine, prepare, queueCards, rootConfig, shown, withdrawCard,
 } from './board.mjs';
 
 // Cards made from DECISIONS.md and the plan, and answers written back to the exact lines they came from.
 
-const MAX_ITEMS = 20, MAX_CHOICE_TITLE = 100;
 const itemLine = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*?)\s*$/;
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
@@ -45,9 +46,9 @@ const words = {
 };
 
 // Every checkbox item with its nearest level-2 heading and nearest heading of any level; fenced examples skipped.
-export function checkboxItems(text) {
+export function checkboxItems(text, skip, skipped = new Set()) {
   const items = [];
-  let fence = null, group = '', section = '';
+  let fence = null, group = '', section = '', settled = 0;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     const marker = line.match(fenceLine);
     if (fence) {
@@ -55,65 +56,65 @@ export function checkboxItems(text) {
       continue;
     }
     if (marker) { fence = marker[1]; continue; }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    const heading = line.match(/^ {0,3}(#{1,6})\s+(.*)$/);
     if (heading) {
-      section = heading[2].trim();
-      if (heading[1].length <= 2) group = heading[1].length === 2 ? section : '';
+      const level = heading[1].length;
+      section = heading[2].replace(/\s+#+\s*$/, '').trim();
+      if (level <= 2) group = level === 2 ? section : '';
+      if (settled && level <= settled) settled = 0;
+      if (skip?.(section.toLowerCase())) {
+        settled ||= level;
+        skipped.add(section);
+      }
       continue;
     }
     const match = line.match(itemLine);
-    if (match && match[3]) items.push({ line: index, open: match[2] === ' ', source: match[3], group, section });
+    if (!settled && match && match[3]) items.push({ line: index, open: match[2] === ' ', source: match[3], group, section });
   }
   return items;
 }
 export const planItems = (text, name) => checkboxItems(text).filter(item => item.section.toLowerCase() === name);
 
 // Sources already on a card that is queued or on the board and not yet handled; a withdrawal frees its items.
-function activeSources(root) {
+function activeCards(root) {
   const done = new Set(listIds(root, 'done')), latest = new Map();
   for (const box of ['sent', 'outbox']) for (const id of listIds(root, box)) {
     const card = jsonFile(join(boardDir(root, box), `${id}.json`));
-    if (card) latest.set(id, card);
+    if (card) latest.set(id, { ...card, id });
   }
-  const sources = new Set();
-  for (const [id, card] of latest) if (!done.has(id) && card.status !== 'withdrawn') for (const item of card.items ?? []) if (item?.source) sources.add(item.source);
-  return sources;
+  return [...latest.values()].filter(card => !done.has(card.id) && !['withdrawn', 'done'].includes(card.status));
 }
 
-// Open items not on an active card, each source once: a repeated line could not be found again unambiguously.
-function freshItems(items, active) {
+const hashLine = text => createHash('sha256').update(text).digest('hex').slice(0, 12);
+const anchorKey = ({ group, hash }) => JSON.stringify([group, hash]);
+const sourceText = item => item.text ?? item.source;
+const repoRef = /^(decisions|plan):(.+?)(?:#(needs|choices))?$/;
+const itemsOnFile = (cards, file) => cards.flatMap(card => card.ref?.match(repoRef)?.[2] === file ? card.items ?? [] : []);
+const sourceRows = (text, skip, skipped) => checkboxItems(text, skip, skipped).map(row => ({ ...row, hash: hashLine(row.source) }));
+
+// Keep the old source-only cards in deduplication until their replies are handled or they are withdrawn.
+function freshItems(items, activeItems) {
+  const active = new Set(), legacy = new Set();
+  for (const item of activeItems) {
+    if (item.anchor) active.add(anchorKey(item.anchor));
+    else if (sourceText(item)) legacy.add(sourceText(item));
+  }
   const seen = new Set();
-  const fresh = items.filter(item => item.open && !active.has(item.source) && !seen.has(item.source) && seen.add(item.source));
-  return { fresh, skipped: items.filter(item => item.open).length - fresh.length };
+  const fresh = items.filter(item => {
+    const key = anchorKey(item.anchor);
+    return !active.has(key) && !legacy.has(item.text) && !seen.has(key) && seen.add(key);
+  });
+  return { fresh, skipped: items.length - fresh.length };
 }
 
 const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
 const readText = file => { try { return readFileSync(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 
-async function postGroup(cwd, items, fields, w, now) {
-  const parts = chunks(items, MAX_ITEMS), cards = [];
-  for (const [index, part] of parts.entries()) {
-    const title = parts.length > 1 ? `${fields.title}${w.part(index + 1, parts.length)}` : fields.title;
-    cards.push(await postCard(cwd, { ...fields, title, items: part }, { now }));
-  }
-  return cards;
-}
-
-export async function fromDecisions(cwd, { session, now = Date.now() } = {}) {
-  const root = boardRoot(cwd), file = planningFile(root, rootConfig(root), 'DECISIONS.md'), text = readText(file);
-  const rel = shown(root, file);
-  if (text === null) return { file: rel, cards: [], skipped: 0, missing: true };
-  const w = words[boardLang(cwd)];
-  const { fresh, skipped } = freshItems(checkboxItems(text), activeSources(root));
-  const groups = new Map();
-  for (const item of fresh) groups.set(item.group, [...(groups.get(item.group) ?? []), item]);
-  const cards = [];
-  for (const [group, items] of groups) {
-    cards.push(...await postGroup(cwd, items.map(item => ({ kind: 'yesno', question: item.source, provisional: 'yes', source: item.source })), {
-      zone: 'confirm', title: w.decisionsTitle(group || basename(file)), body: w.decisionsBody(rel), session, ref: `decisions:${rel}`,
-    }, w, now));
-  }
-  return { file: rel, cards, skipped };
+function splitGroup(items, fields, w) {
+  const parts = chunks(items, cardLimits.items);
+  return parts.map((part, index) => ({
+    ...fields, items: part, title: parts.length > 1 ? `${fields.title}${w.part(index + 1, parts.length)}` : fields.title,
+  }));
 }
 
 const FIELDS = 'Options|Recommended|Work at stake|Blocks|Why|Steps|Where';
@@ -138,34 +139,159 @@ export function parseChoice(text) {
   return { title, options, recommended: recommended || null, provisional };
 }
 
-export async function fromPlan(cwd, { plan, session, now = Date.now() } = {}) {
-  const root = boardRoot(cwd), file = plan ? resolve(cwd, plan) : planPath(root, rootConfig(root)), text = readText(file);
-  const rel = shown(root, file);
-  if (text === null) throw new Error(`No plan at ${file}.`);
-  const w = words[boardLang(cwd)], active = activeSources(root), notes = [];
-  const goal = text.split(/\r?\n/).find(line => /^#\s/.test(line))?.replace(/^#\s+/, '').trim() || rel;
-  const needs = freshItems(planItems(text, 'needs a person'), active);
-  const choices = freshItems(planItems(text, 'direction choices'), active);
-  const cards = [];
-  if (needs.fresh.length) {
-    const blocking = needs.fresh.some(item => blocksTasks(item.source));
-    cards.push(...await postGroup(cwd, needs.fresh.map(item => ({ kind: 'yesno', question: item.source, source: item.source })), {
-      zone: blocking ? 'blocking' : 'confirm', title: w.needsTitle(goal), body: w.needsBody(rel, blocking), session, ref: `plan:${rel}#needs`,
-    }, w, now));
+const needsPerson = item => item.section.toLowerCase() === 'needs a person';
+const directionChoice = item => item.section.toLowerCase() === 'direction choices';
+const settledHeadings = ['decided', 'done', 'resolved', 'settled', '已定', '已决定', '已确定', '已勾选', '已完成', '已落实'];
+const headingSuffixes = [/\s+\d{4}-\d{2}(?:-\d{2})?$/, /(?:\([^()]*\)|（[^（）]*）)$/, /[:：]$/];
+function skippedHeading(kind, config) {
+  if (kind !== 'decisions') return undefined;
+  const { skipDefaults, skipSections } = config.board;
+  const names = new Set(skipSections.filter(name => typeof name === 'string').map(name => name.trim().toLowerCase()).filter(Boolean));
+  if (skipDefaults !== false) for (const name of settledHeadings) names.add(name);
+  return heading => {
+    const suffixes = [...headingSuffixes];
+    while (suffixes.length) {
+      const index = suffixes.findIndex(suffix => suffix.test(heading));
+      if (index === -1) break;
+      const [suffix] = suffixes.splice(index, 1);
+      heading = heading.replace(suffix, '').trimEnd();
+    }
+    return names.has(heading);
+  };
+}
+
+function buildDraft(cwd, root, kind, { plan, session }, notes) {
+  const config = rootConfig(root);
+  const path = kind === 'decisions' ? planningFile(root, config, 'DECISIONS.md') : plan ? resolve(cwd, plan) : planPath(root, config);
+  const text = readText(path), file = shown(root, path);
+  if (text === null) {
+    if (kind === 'plan') throw new Error(`No plan at ${path}.`);
+    console.log(`No ${file}; nothing to draft.`);
+    return null;
   }
-  for (const item of choices.fresh) {
-    const choice = parseChoice(item.source);
-    // Without listed options the user can still answer in words; the reply comes back as a note under the line.
-    const entry = choice.options.length
-      ? { kind: 'choice', question: item.source, options: choice.options, provisional: choice.provisional, source: item.source }
-      : { kind: 'text', question: item.source, source: item.source };
-    if (!choice.options.length) notes.push(`No "Options:" on a direction choice; it asks for a written answer: ${clip(item.source, 80)}`);
-    else if (choice.recommended && !choice.provisional) notes.push(`"Recommended: ${choice.recommended}" names none of the options; nothing is preselected: ${clip(item.source, 80)}`);
-    cards.push(await postCard(cwd, {
-      zone: 'blocking', title: w.choiceTitle(clip(choice.title || item.source, MAX_CHOICE_TITLE)), body: w.choiceBody(rel, Boolean(entry.provisional)), session, ref: `plan:${rel}#choices`, items: [entry],
-    }, { now }));
+  const skippedSections = new Set(), rows = sourceRows(text, skippedHeading(kind, config), skippedSections);
+  const items = rows.filter(item => item.open && (kind === 'decisions' || needsPerson(item) || directionChoice(item)))
+    .map(({ line, group, hash, source, section }) => {
+      const item = { anchor: { group, hash, line: line + 1 }, text: source, section, triage: '', question: '',
+        provisional: kind === 'decisions' ? 'yes' : null, options: [], kind: 'yesno' };
+      if (kind === 'plan' && directionChoice(item)) {
+        const { options, provisional, recommended } = parseChoice(source);
+        Object.assign(item, { options, provisional, kind: options.length ? 'choice' : 'text' });
+        if (!options.length) notes.push(`No "Options:" on a direction choice; it asks for a written answer: ${clip(source, cardLimits.question)}`);
+        else if (recommended && !provisional) notes.push(`"Recommended: ${recommended}" names none of the options; nothing is preselected: ${clip(source, cardLimits.question)}`);
+      }
+      return item;
+    });
+  const goal = kind === 'plan' ? text.split(/\r?\n/).find(line => /^#\s/.test(line))?.replace(/^#\s+/, '').trim() || file : undefined;
+  return { kind, file, goal, session, skippedSections: [...skippedSections], items };
+}
+
+function readDraft(cwd, path, kind) {
+  const draft = JSON.parse(readFileSync(resolve(cwd, path), 'utf8'));
+  if (!['decisions', 'plan'].includes(draft?.kind) || (kind && kind !== draft.kind) ||
+    typeof draft.file !== 'string' || !draft.file || !Array.isArray(draft.items)) {
+    throw new Error(`${path}: expected a ${kind ?? 'board'} draft generated by ff board.`);
   }
-  return { file: rel, cards, skipped: needs.skipped + choices.skipped, notes };
+  return draft;
+}
+
+function reviewedItems(draft, notes, counts) {
+  const items = [];
+  for (const [index, item] of draft.items.entries()) {
+    const triage = item?.triage == null || item.triage === '' ? 'unset' : item.triage;
+    if (Object.hasOwn(counts, triage)) { counts[triage]++; continue; }
+    const where = `Draft item ${index + 1} (line ${item?.anchor?.line ?? '?'})`;
+    try {
+      if (triage !== 'ask') throw new Error(`invalid triage ${JSON.stringify(triage)}`);
+      const { anchor, text, section } = item;
+      if (typeof text !== 'string' || typeof section !== 'string' || typeof anchor?.group !== 'string' ||
+        typeof anchor.hash !== 'string' || !anchor.hash || !Number.isInteger(anchor.line) || anchor.line < 1) throw new Error('missing or invalid source anchor');
+      if (item.question != null && typeof item.question !== 'string') throw new Error('question must be text');
+      const { id, ...normalized } = normalizeItem(item);
+      items.push({ ...normalized, section });
+    } catch (error) { notes.push(`Skipped ${where}: ${error.message}.`); }
+  }
+  return items;
+}
+
+function reviewDraft(root, draft, notes, counts) {
+  const items = reviewedItems(draft, notes, counts);
+  const text = readText(resolve(root, draft.file));
+  const skippedSections = new Set(), rows = sourceRows(text ?? '', skippedHeading(draft.kind, rootConfig(root)), skippedSections);
+  const open = items.filter(item => {
+    const { row, reason } = findLine(rows, item);
+    if (!row) {
+      const next = reason === 'no open line matches' ? '; regenerate the draft' : '';
+      console.log(`Skipped draft line ${item.anchor.line}: ${reason}${next}.`);
+    }
+    return Boolean(row);
+  });
+  return { items: open, skippedSections: [...skippedSections] };
+}
+
+function draftCards(draft, items, w, session, direct) {
+  const { file, kind } = draft, ref = `${kind}:${file}`;
+  if (kind === 'decisions') {
+    const groups = Map.groupBy(items, item => item.anchor.group);
+    return [...groups].flatMap(([group, list]) => splitGroup(list, {
+      zone: 'confirm', title: w.decisionsTitle(group || basename(file)), body: w.decisionsBody(file), session, ref,
+    }, w));
+  }
+  const needs = items.filter(needsPerson), blocking = needs.some(item => blocksTasks(item.text));
+  const cards = splitGroup(needs, {
+    zone: blocking ? 'blocking' : 'confirm', title: w.needsTitle(draft.goal || file), body: w.needsBody(file, blocking), session, ref: `${ref}#needs`,
+  }, w);
+  for (const item of items.filter(directionChoice)) {
+    const title = direct ? parseChoice(item.text).title || item.text : item.question;
+    cards.push({
+      zone: 'blocking', title: w.choiceTitle(title), body: w.choiceBody(file, Boolean(item.provisional)),
+      session, ref: `${ref}#choices`, items: [item],
+    });
+  }
+  return cards;
+}
+
+function printStats(label, items, sections, bytes, byteLabel) {
+  console.log(`Items ${label}: ${items.length}`);
+  for (const [group, list] of Map.groupBy(items, item => item.anchor.group)) console.log(`  ${group || '(before any section)'}: ${list.length}`);
+  console.log(`Longest item: ${items.reduce((max, item) => Math.max(max, chars(item.question || item.text).length), 0)} characters`);
+  console.log(`Sections skipped: ${sections?.join(', ') || 'none'}`);
+  console.log(`${byteLabel}: ${bytes} bytes`);
+}
+
+async function generate(cwd, command, options) {
+  const root = boardRoot(cwd), w = words[boardLang(cwd)], notes = [];
+  const { apply, direct, session } = options;
+  const kind = command.slice('from-'.length), counts = { later: 0, done: 0, skip: 0, unset: 0 };
+  const draft = apply ? readDraft(cwd, apply, kind) : buildDraft(cwd, root, kind, options, notes);
+  if (!draft) return 0;
+  const active = itemsOnFile(activeCards(root), draft.file);
+  const { items: eligible, skippedSections } = apply ? reviewDraft(root, draft, notes, counts) : draft;
+  const { fresh, skipped } = freshItems(eligible, active);
+  const items = apply ? fresh : fresh.map(item => ({ ...item, question: item.text }));
+  const fields = draftCards(draft, items, w, session ?? draft.session, !apply);
+  for (const note of notes) console.log(note);
+  if (skipped) console.log(`Skipped ${skipped} ${skipped === 1 ? 'item' : 'items'} already on an open card or listed twice.`);
+  if (!direct && !apply) {
+    const path = join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'drafts', `${kind}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    atomicWrite(path, `${JSON.stringify({ ...draft, items: fresh }, null, 2)}\n`);
+    console.log(`Draft: ${shown(cwd, path)}`);
+    const estimate = fields.reduce((sum, card) => sum + cardBytes(makeCard(cwd, card, { root })), 0);
+    printStats('found', fresh, draft.skippedSections, estimate, 'Estimated board JSON');
+    console.log(`Fill in triage and questions, then run ff board preview <draft> and ff board ${command} --apply <draft>.`);
+    return 0;
+  }
+  if (apply) {
+    const malformed = notes.length ? `, malformed ${notes.length}` : '';
+    console.log(`Dropped by triage: ${Object.entries(counts).map(([triage, count]) => `${triage} ${count}`).join(', ')}${malformed}.`);
+  }
+  const limits = [];
+  const cards = await queueCards(cwd, fields, { allowLong: options['allow-long'], notes: limits });
+  for (const note of limits) console.error(note);
+  for (const card of cards) console.log(`Posted ${card.id} [${card.zone}] ${card.title} (${card.items.length} ${card.items.length === 1 ? 'item' : 'items'})`);
+  printStats('queued', cards.flatMap(card => card.items), skippedSections, cards.reduce((sum, card) => sum + cardBytes(card), 0), 'Queued board JSON');
+  console.log(cards.length ? 'Next: ff board sync.' : `Nothing new to post from ${draft.file}.`);
+  return 0;
 }
 
 // Agreement: an acknowledgement, the provisional value, or any pick on a choice that had none.
@@ -177,9 +303,20 @@ const agrees = (item, value) => item.kind === 'ack' ? value === 'ok'
 function loadDoc(path) {
   const text = readFileSync(path, 'utf8');
   const lines = text.split(/(?<=\n)/).map(part => { const eol = part.match(/\r?\n$/)?.[0] ?? ''; return { body: part.slice(0, part.length - eol.length), eol }; });
-  return { path, text, lines, eol: text.includes('\r\n') ? '\r\n' : '\n', changed: false };
+  const items = sourceRows(text).map(item => ({ ...item, row: lines[item.line] }));
+  return { path, lines, items, eol: text.includes('\r\n') ? '\r\n' : '\n', changed: false };
 }
-const findLine = (doc, source) => doc.lines.flatMap((line, index) => { const match = line.body.match(itemLine); return match && match[2] === ' ' && match[3] === source ? [index] : []; });
+
+function findLine(rows, item) {
+  const { anchor } = item;
+  const matches = anchor
+    ? rows.filter(row => row.group === anchor.group && row.hash === anchor.hash)
+    : rows.filter(row => row.source === sourceText(item));
+  const open = matches.filter(row => row.open);
+  if (open.length === 1) return { row: open[0] };
+  if (open.length > 1) return { reason: `matches ${open.length} open lines` };
+  return { reason: 'no open line matches' };
+}
 
 function insertBelow(doc, index, text) {
   const line = doc.lines[index], indent = `${line.body.match(/^\s*/)[0]}  `;
@@ -192,28 +329,31 @@ function insertBelow(doc, index, text) {
 function applyCard(doc, { id, card, reply }, w, date, needs = false) {
   const result = { ticked: [], replied: [], notFound: [], unanswered: [] };
   for (const item of card.items ?? []) {
-    if (!item.source) { result.notFound.push({ id, source: item.question, reason: 'the item has no source line' }); continue; }
+    const source = sourceText(item);
+    const hasSource = item.anchor || source;
     const answer = reply.answers?.[item.id];
+    if (hasSource && reply.verdict !== 'reject' && !answer) { result.unanswered.push({ id, source }); continue; }
+    const { row, reason } = hasSource ? findLine(doc.items, item) : { reason: 'the item has no source line' };
+    if (!row) {
+      result.notFound.push({ id, source: source ?? item.question, reason, answer, verdict: reply.verdict, note: reply.note });
+      continue;
+    }
     let tick = null, note = null;
     if (reply.verdict === 'reject') note = w.rejected(oneLine(answer?.note || reply.note || ''));
-    else if (!answer) { result.unanswered.push({ id, source: item.source }); continue; }
     else if (agrees(item, answer.value)) { tick = oneLine(answer.value); note = answer.note ? oneLine(answer.note) : null; }
     else if (needs && answer.value === 'no') note = w.notYet(oneLine(answer.note || ''));
     else note = answer.note ? w.withNote(oneLine(answer.value), oneLine(answer.note)) : oneLine(answer.value);
-    const found = findLine(doc, item.source);
-    if (found.length !== 1) { result.notFound.push({ id, source: item.source, reason: found.length ? `matches ${found.length} open lines` : 'no open line matches' }); continue; }
-    const [index] = found, line = doc.lines[index];
+    const line = row.row, index = doc.lines.indexOf(line);
     if (tick !== null) {
       line.body = line.body.replace(/^(\s*[-*+]\s+)\[ \]/, '$1[x]').replace(/\s+$/, '') + w.confirmed(date, tick);
-      result.ticked.push(item.source);
+      row.open = false;
+      result.ticked.push(row.source);
     }
-    if (note !== null) { insertBelow(doc, index, w.reply(note)); result.replied.push({ source: item.source, text: note }); }
+    if (note !== null) { insertBelow(doc, index, w.reply(note)); result.replied.push({ source: row.source, text: note }); }
     doc.changed = true;
   }
   return result;
 }
-
-const repoRef = /^(decisions|plan):(.+?)(?:#(needs|choices))?$/;
 
 export async function applyReplies(cwd, ids = [], { now = Date.now() } = {}) {
   const root = boardRoot(cwd), w = words[boardLang(cwd)];
@@ -235,7 +375,7 @@ export async function applyReplies(cwd, ids = [], { now = Date.now() } = {}) {
     const date = localDate(Date.parse(entry.reply.answeredAt ?? '') || now);
     const result = applyCard(doc, entry, w, date, ref[3] === 'needs');
     const summary = files.get(path) ?? { file: shown(root, path), ticked: [], replied: [], notFound: [], unanswered: [] };
-    for (const key of ['ticked', 'replied', 'notFound', 'unanswered']) summary[key].push(...result[key]);
+    for (const key of Object.keys(result)) summary[key].push(...result[key]);
     files.set(path, summary);
     handled.push(entry.id);
   }
@@ -261,7 +401,12 @@ export async function boardSync(command, args, cwd = process.cwd()) {
       console.log(`${file.file}: ${file.ticked.length} ticked, ${file.replied.length} reply ${file.replied.length === 1 ? 'line' : 'lines'} added, ${file.notFound.length} not found`);
       for (const source of file.ticked) console.log(`  [x] ${clip(source, 100)}`);
       for (const { source, text } of file.replied) console.log(`  + ${clip(source, 100)} -> ${text}`);
-      for (const { id, source, reason } of file.notFound) console.log(`  ? ${id}: ${reason}: ${source}`);
+      for (const { id, source, reason, answer, verdict, note } of file.notFound) {
+        console.log(`  ? ${id}: ${reason}: ${source}`);
+        console.log(`    Answer: ${verdict}${answer ? ` — ${answer.value}` : ''}`);
+        if (answer?.note) console.log(`    Item note: ${answer.note}`);
+        if (note) console.log(`    Card note: ${note}`);
+      }
       for (const { id, source } of file.unanswered) console.log(`  - ${id}: no answer: ${clip(source, 100)}`);
     }
     if (handled.length) console.log(`Moved ${handled.length} to done/.`);
@@ -270,12 +415,38 @@ export async function boardSync(command, args, cwd = process.cwd()) {
     if (absent.length) console.error(`Not in inbox/: ${absent.join(', ')}`);
     return absent.length ? 1 : 0;
   }
-  const { options } = flags(args, command === 'from-plan' ? ['--plan', '--session'] : ['--session'], command, 0);
-  const result = command === 'from-plan' ? await fromPlan(cwd, options) : await fromDecisions(cwd, options);
-  if (result.missing) { console.log(`No ${result.file}; nothing to post.`); return 0; }
-  for (const card of result.cards) console.log(`Posted ${card.id} [${card.zone}] ${card.title} (${card.items.length} ${card.items.length === 1 ? 'item' : 'items'})`);
-  if (result.skipped) console.log(`Skipped ${result.skipped} ${result.skipped === 1 ? 'item' : 'items'} already on an open card or listed twice.`);
-  for (const note of result.notes ?? []) console.log(note);
-  console.log(result.cards.length ? 'Next: ff board push.' : `Nothing new to post from ${result.file}.`);
-  return 0;
+  if (command === 'withdraw') {
+    const { options: { source } } = flags(args, ['--source'], command, 0);
+    if (!['decisions', 'plan'].includes(source)) throw new Error('--source must be decisions or plan.');
+    const root = boardRoot(cwd);
+    const cards = activeCards(root).filter(card => card.ref?.match(repoRef)?.[1] === source &&
+      card.items?.some(item => item.anchor || item.source));
+    let queued = 0;
+    for (const card of cards) {
+      if (existsSync(join(boardDir(root, 'inbox'), `${card.id}.json`))) {
+        console.log(`Skipped ${card.id} (${card.title}): answer in the inbox. Run ff board apply first.`);
+        continue;
+      }
+      await withdrawCard(cwd, card.id);
+      console.log(`Queued withdrawal for ${card.id} (${card.title}).`);
+      queued++;
+    }
+    if (queued) console.log('Next: ff board sync.');
+    return 0;
+  }
+  if (command === 'preview') {
+    const draft = readDraft(cwd, args[0]), root = boardRoot(cwd), notes = [];
+    const active = itemsOnFile(activeCards(root), draft.file);
+    const { items } = reviewDraft(root, draft, notes, { later: 0, done: 0, skip: 0, unset: 0 });
+    const { fresh } = freshItems(items, active);
+    const cards = draftCards(draft, fresh, words[boardLang(cwd)], draft.session, false);
+    for (const note of notes) console.log(note);
+    console.log(cards.length ? cards.map(card => cardPreview(makeCard(cwd, card, { root }))).join('\n\n') : 'No new ask items with questions to preview.');
+    return 0;
+  }
+  const { options } = flags(args, [
+    '--session', '--apply', '--direct', '--allow-long', ...(command === 'from-plan' ? ['--plan'] : []),
+  ], command, 0);
+  if (options.direct && options.apply) throw new Error('Use one of --direct or --apply.');
+  return generate(cwd, command, options);
 }

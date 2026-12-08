@@ -246,7 +246,7 @@ export async function postRunCard(cwd, event, card, { home = homedir() } = {}) {
     // Cards end up on a web page, so they get the same secret filter as notices.
     const clean = { ...fields, title: redact(fields.title ?? ''), body: redact(fields.body ?? '') };
     if (fields.items) clean.items = fields.items.map(item => ({ ...item, question: redact(item.question ?? '') }));
-    return { card: await postCard(cwd, { session: 'ff-run', ...clean }) };
+    return { card: await postCard(cwd, { session: 'ff-run', ...clean }, { allowLong: true }) };
   } catch (error) {
     logAttempt(home, { time: new Date().toISOString(), event, project: basename(cwd), channel: 'board', ok: false, error: redact(String(error?.message ?? error)) });
     return { failed: true };

@@ -16,7 +16,8 @@ export const verdicts = ['accept', 'reject', 'ack'];
 const urgencies = ['high', 'normal', 'low'];
 const defaultUrgency = { blocking: 'high', confirm: 'normal', fyi: 'low', broadcast: 'low' };
 const fixedValues = { yesno: ['yes', 'no'], ack: ['ok'] };
-const MAX_TITLE = 120, MAX_BODY = 4000, MAX_TEXT = 4000;
+const MAX_TITLE = 120, MAX_TEXT = 4000;
+export const cardLimits = { question: 80, longQuestion: 200, items: 8, longItems: 12, cardBytes: 4 * 1024, queueBytes: 20 * 1024 };
 const cardId = /^c-\d{8}T\d{6}Z-[0-9a-f]{4}$/;
 const boardExcludes = ['**/.ff/board/'];
 
@@ -68,6 +69,7 @@ export async function prepare(cwd) {
   return root;
 }
 const writeEntry = (root, box, id, value) => atomicWrite(join(boardDir(root, box), `${id}.json`), `${JSON.stringify(value, null, 2)}\n`);
+const heldReplies = root => new Set([...listIds(root, 'inbox'), ...listIds(root, 'done')]);
 export function move(root, from, to, id) {
   mkdirSync(boardDir(root, to), { recursive: true });
   try { retryIO(() => renameSync(join(boardDir(root, from), `${id}.json`), join(boardDir(root, to), `${id}.json`))); return true; }
@@ -111,7 +113,7 @@ function transcriptTitle(home, sessionId) {
         if (title !== undefined) autoTitle = title.trim();
       }
     }
-    return clip(customTitle ?? autoTitle, 60) || null;
+    return clip([customTitle, autoTitle].find(title => title && !/^[`"']*\//.test(title)), 60) || null;
   } catch {
     return null;
   } finally {
@@ -119,11 +121,47 @@ function transcriptTitle(home, sessionId) {
   }
 }
 
-export function sessionName(cwd = process.cwd(), explicit, options = {}) {
-  const preferred = [explicit, process.env.FF_BOARD_SESSION].map(name => String(name ?? '').trim()).find(Boolean);
+const cleanSessionName = name => name === 'user' || name === 'all' ? `${name}-session` : name;
+const sessionFile = (cwd, sessionId) => {
+  const key = sessionId && process.env.FF_CHILD !== '1'
+    ? `id:${sessionId}` : `worktree:${gitLine(cwd, ['rev-parse', '--show-toplevel']) || resolve(cwd)}`;
+  return join(boardDir(boardRoot(cwd), 'sessions'), `${messageKey(key)}.json`);
+};
+
+function sessionInfo(cwd, explicit, options = {}) {
+  for (const [value, source] of [[explicit, '--session'], [process.env.FF_BOARD_SESSION, 'FF_BOARD_SESSION']]) {
+    const name = String(value ?? '').trim();
+    if (name) return { name: cleanSessionName(name), source };
+  }
   const sessionId = Object.hasOwn(options, 'sessionId') ? options.sessionId : process.env.CLAUDE_CODE_SESSION_ID;
-  const name = preferred || transcriptTitle(options.home ?? homedir(), sessionId) || gitLine(cwd, ['branch', '--show-current']) || 'default';
-  return name === 'user' || name === 'all' ? `${name}-session` : name;
+  const file = sessionFile(cwd, sessionId), saved = jsonFile(file)?.name;
+  if (saved) return { name: cleanSessionName(saved), source: 'saved' };
+  const title = process.env.FF_CHILD === '1' ? null : transcriptTitle(options.home ?? homedir(), sessionId);
+  if (title) return { name: cleanSessionName(title), source: 'title', file };
+  const branch = gitLine(cwd, ['branch', '--show-current']);
+  return branch ? { name: cleanSessionName(branch), source: 'branch', file } : { name: 'default', source: 'default' };
+}
+
+export function sessionName(cwd = process.cwd(), explicit, options = {}) {
+  return sessionInfo(cwd, explicit, options).name;
+}
+
+const sessionLine = ({ name, source }) => `Session: ${name} (${source})`;
+const saveSession = (file, name) => atomicWrite(file, `${JSON.stringify({ name })}\n`);
+
+function rememberSession({ name, source, file }) {
+  if (!file) return;
+  saveSession(file, name);
+  const hint = process.env.FF_CHILD === '1' ? 'Pass --session <name> to choose a name.' : 'Change it with ff board session <name>.';
+  console.error(`${sessionLine({ name, source })}. ${hint}`);
+}
+
+async function rememberRelaySession(cwd) {
+  const session = sessionInfo(cwd);
+  if (session.file) {
+    await prepare(cwd);
+    rememberSession(session);
+  }
 }
 
 function newCardId(root, now) {
@@ -142,40 +180,52 @@ export function parseItem(spec) {
   return { kind, question, options: options.split(';').map(option => option.trim()).filter(Boolean), provisional: provisional || null };
 }
 
-function normalizeItems(items) {
+export function normalizeItem(item, id = 'i1', notes) {
+  const where = `item ${id}`;
+  if (!itemKinds.includes(item?.kind)) throw new Error(`${where}: kind must be one of ${itemKinds.join(', ')}, not "${item?.kind ?? ''}"`);
+  const question = String(item.question ?? '').trim();
+  if (!question) throw new Error(`${where}: question is empty`);
+  if (item.options != null && !Array.isArray(item.options)) throw new Error(`${where}: options must be a list`);
+  const options = [...new Set((item.options ?? []).map(option => String(option).trim()).filter(Boolean))];
+  if (item.kind === 'choice' && !options.length) throw new Error(`${where}: a choice item needs options, as "choice|<question>|<a;b>"`);
+  // Options on another kind would show the user one set of answers and accept another; its own fixed values are harmless.
+  if (item.kind !== 'choice' && options.length && options.join('\n') !== (fixedValues[item.kind] ?? []).join('\n')) throw new Error(`${where}: only choice items take options; ${item.kind} answers are ${item.kind === 'text' ? 'free text' : fixedValues[item.kind].join(' or ')}`);
+  const provisional = item.provisional == null || item.provisional === '' ? null : String(item.provisional);
+  const allowed = item.kind === 'choice' ? options : item.kind === 'yesno' ? fixedValues.yesno : null;
+  if (provisional !== null && allowed && !allowed.includes(provisional)) {
+    const message = `${where}: malformed provisional value ${JSON.stringify(provisional)}; expected ${allowed.map(option => JSON.stringify(option)).join(' or ')}`;
+    if (!notes) throw new Error(message);
+    notes.push(`Skipped ${message}.`);
+    return null;
+  }
+  const source = item.source == null || item.source === '' ? null : String(item.source);
+  const { anchor, text, allowLong } = item;
+  return { id, kind: item.kind, question, options: item.kind === 'choice' ? options : [], provisional,
+    ...(source === null ? {} : { source }), ...(anchor === undefined ? {} : { anchor }), ...(text === undefined ? {} : { text }),
+    ...(allowLong === true ? { allowLong } : {}) };
+}
+
+function normalizeItems(items, notes) {
   if (items == null) return [];
   if (!Array.isArray(items)) throw new Error('items must be a list');
   const seen = new Set();
   return items.map((item, index) => {
     const id = String(item?.id ?? `i${index + 1}`).trim();
-    const where = `item ${id}`;
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) throw new Error(`${where}: id must be letters, digits, "-" or "_"`);
-    if (seen.has(id)) throw new Error(`${where}: duplicate item id`);
-    seen.add(id);
-    if (!itemKinds.includes(item?.kind)) throw new Error(`${where}: kind must be one of ${itemKinds.join(', ')}, not "${item?.kind ?? ''}"`);
-    const question = String(item.question ?? '').trim();
-    if (!question) throw new Error(`${where}: question is empty`);
-    if (item.options != null && !Array.isArray(item.options)) throw new Error(`${where}: options must be a list`);
-    const options = [...new Set((item.options ?? []).map(option => String(option).trim()).filter(Boolean))];
-    if (item.kind === 'choice' && !options.length) throw new Error(`${where}: a choice item needs options, as "choice|<question>|<a;b>"`);
-    // Options on another kind would show the user one set of answers and accept another; its own fixed values are harmless.
-    if (item.kind !== 'choice' && options.length && options.join('\n') !== (fixedValues[item.kind] ?? []).join('\n')) throw new Error(`${where}: only choice items take options; ${item.kind} answers are ${item.kind === 'text' ? 'free text' : fixedValues[item.kind].join(' or ')}`);
-    const provisional = item.provisional == null || item.provisional === '' ? null : String(item.provisional);
-    // A card made from a repository file names the exact line each item came from, so apply can find it again.
-    const source = item.source == null || item.source === '' ? null : String(item.source);
-    return { id, kind: item.kind, question, options: item.kind === 'choice' ? options : [], provisional, ...(source === null ? {} : { source }) };
-  });
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) throw new Error(`item ${id}: id must be letters, digits, "-" or "_"`);
+    if (seen.has(id)) throw new Error(`item ${id}: duplicate item id`);
+    const normalized = normalizeItem(item, id, notes);
+    if (normalized) seen.add(id);
+    return normalized;
+  }).filter(Boolean);
 }
 
-// Fills defaults, checks what the page and reply validation rely on, and writes one outbox file per card.
-export async function postCard(cwd, fields = {}, { now = Date.now(), notes = [] } = {}) {
+export function makeCard(cwd, fields, { root = boardRoot(cwd), now = Date.now(), id = 'c-00000000T000000Z-0000', notes = [] } = {}) {
   const zone = fields.zone;
   if (!zones.includes(zone)) throw new Error(`zone must be one of ${zones.join(', ')}, not "${zone ?? ''}"`);
   const title = String(fields.title ?? '').replace(/\s+/g, ' ').trim();
   if (!title) throw new Error('title is empty');
   const body = String(fields.body ?? '');
   if (chars(title).length > MAX_TITLE) notes.push(`Title cut to ${MAX_TITLE} characters.`);
-  if (chars(body).length > MAX_BODY) notes.push(`Body cut to ${MAX_BODY} characters.`);
   const urgency = fields.urgency ?? defaultUrgency[zone];
   if (!urgencies.includes(urgency)) throw new Error(`urgency must be one of ${urgencies.join(', ')}, not "${urgency}"`);
   let due = null;
@@ -183,19 +233,80 @@ export async function postCard(cwd, fields = {}, { now = Date.now(), notes = [] 
     due = iso(fields.due);
     if (!due) throw new Error(`due is not a date: ${fields.due}`);
   }
-  const items = normalizeItems(fields.items);
+  const items = normalizeItems(fields.items, notes);
   const from = sessionName(cwd, fields.session ?? fields.from);
   const to = (Array.isArray(fields.to) ? fields.to : String(fields.to ?? '').split(',')).map(name => String(name).trim()).filter(Boolean);
   if (!to.length) to.push(zone === 'broadcast' ? 'all' : from);
-  const root = await prepare(cwd);
   const stamp = new Date(now).toISOString();
-  const card = {
-    id: newCardId(root, now), zone, title: clip(title, MAX_TITLE), body: clip(body, MAX_BODY), from, to: [...new Set(to)],
+  return {
+    id, zone, title: clip(title, MAX_TITLE), body, from, to: [...new Set(to)],
     sessions: [...new Set([from, ...to])], machine: hostname(), project: basename(root), urgency, due,
     ref: fields.ref == null || fields.ref === '' ? null : String(fields.ref), items, status: 'open', createdAt: stamp, changedAt: stamp,
   };
-  writeEntry(root, 'outbox', card.id, card);
-  return card;
+}
+
+// This list includes older source fields and draft-only fields even when an old outbox entry carried them.
+function boardCardData({ file, items, ...card }) {
+  return { ...card, items: items?.map(({ anchor, text, source, allowLong, triage, ...item }) => item) };
+}
+
+export const cardBytes = card => Buffer.byteLength(JSON.stringify(boardCardData(card)));
+
+export function cardPreview(card) {
+  const fields = [`[${card.zone}] ${card.title} (${cardBytes(card)} bytes)`, card.body];
+  for (const item of card.items ?? []) {
+    fields.push(`- ${item.question}`);
+    const options = item.kind === 'choice' ? item.options : fixedValues[item.kind];
+    if (options?.length) fields.push(`  Options: ${options.join('; ')}`);
+    if (item.provisional != null) fields.push(`  Provisional: ${item.provisional}`);
+  }
+  return fields.filter(Boolean).join('\n');
+}
+
+function withinCardLimits(card, bytes, queuedBytes, allowLong, notes) {
+  const name = `${card.id} "${card.title}"`;
+  const held = [];
+  const acknowledged = allowLong || card.items.some(item => item.allowLong);
+  for (const item of card.items) {
+    const length = chars(item.question).length;
+    const detail = `item ${item.id}: question is ${length} characters`;
+    if (length > cardLimits.longQuestion && !allowLong && !item.allowLong) held.push(detail);
+    if (length > cardLimits.question) notes.push(`Warning: ${name}, ${detail} (target ${cardLimits.question}).`);
+  }
+  if (card.items.length > cardLimits.items) notes.push(`Warning: ${name} has ${card.items.length} items (target ${cardLimits.items}).`);
+  if (bytes > cardLimits.cardBytes) notes.push(`Warning: ${name} is ${bytes} bytes (target ${cardLimits.cardBytes}).`);
+  if (card.items.length > cardLimits.longItems && !acknowledged) held.push(`${card.items.length} items exceeds ${cardLimits.longItems}`);
+  if (queuedBytes + bytes > cardLimits.queueBytes) {
+    notes.push(`Warning: ${name}, this queue operation would reach ${queuedBytes + bytes} bytes (target ${cardLimits.queueBytes}).`);
+  }
+  if (held.length) notes.push(`Held ${name}: ${held.join('; ')}. Shorten or split the card, or retry with --allow-long (allowLong: true on the relevant draft item also works).`);
+  return held.length === 0;
+}
+
+export async function queueCards(cwd, fieldsList, { now = Date.now(), allowLong = false, notes = [] } = {}) {
+  if (!fieldsList.length) return [];
+  const root = boardRoot(cwd), cards = [];
+  let queuedBytes = 0;
+  for (const fields of fieldsList) {
+    const session = sessionInfo(cwd, fields.session ?? fields.from);
+    const card = makeCard(cwd, { ...fields, session: session.name }, { root, now, id: newCardId(root, now), notes });
+    if (fields.items?.length && !card.items.length) continue;
+    const bytes = cardBytes(card);
+    if (!withinCardLimits(card, bytes, queuedBytes, allowLong, notes)) continue;
+    if (!cards.length) await prepare(cwd);
+    rememberSession(session);
+    writeEntry(root, 'outbox', card.id, card);
+    cards.push(card);
+    queuedBytes += bytes;
+  }
+  return cards;
+}
+
+export async function postCard(cwd, fields = {}, { notes, ...options } = {}) {
+  const diagnostics = notes ?? [];
+  const [card] = await queueCards(cwd, [fields], { ...options, notes: diagnostics });
+  if (!notes) for (const note of diagnostics) console.error(note);
+  return card ?? null;
 }
 
 function checkId(id) {
@@ -284,29 +395,71 @@ function readEntries(path, kind) {
   return entries;
 }
 
+function queryEntries(text) {
+  const entries = [];
+  const open = /<untrusted-document-[\w-]+(?:\s+[^>]*)?>/;
+  const close = /<\/untrusted-document-[\w-]+>\s*(?:IMPORTANT:.*)?$/;
+  let closed = false;
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    let line = raw.trim();
+    const opening = open.exec(line);
+    if (opening?.index === 0) { line = line.slice(opening[0].length).trimStart(); closed = false; }
+    if (closed) continue;
+    if (line.startsWith('</untrusted-document-') && close.test(line)) { closed = true; continue; }
+    if (!line.startsWith('{') && !line.startsWith('[') && !/^"(?:id|data)"\s*:/.test(line)) continue;
+    const source = `line ${index + 1}`;
+    let entry;
+    try { entry = JSON.parse(line); } catch {
+      if (opening && opening.index + opening[0].length === line.length) line = line.slice(0, opening.index);
+      if (close.test(line)) { line = line.replace(close, ''); closed = true; }
+      try { entry = JSON.parse(line); } catch {}
+    }
+    if (entry && !Array.isArray(entry) && !Object.hasOwn(entry, 'id') && !Object.hasOwn(entry, 'data')) continue;
+    if (typeof entry?.id === 'string' && entry.data && typeof entry.data === 'object' && !Array.isArray(entry.data)) {
+      entries.push({ source, entry });
+    } else {
+      entries.push({ source, error: 'not a db_query document' });
+    }
+  }
+  return entries;
+}
+
 const replyTime = reply => Date.parse(reply.changedAt ?? reply.answeredAt ?? '') || 0;
 
-export async function receiveReplies(cwd, path, now = Date.now()) {
-  const entries = readEntries(resolve(cwd, path), 'replies');
+export async function receiveReplies(cwd, input, now) {
+  const entries = typeof input === 'string' ? readEntries(resolve(cwd, input), 'replies') : input;
   const root = await prepare(cwd);
-  const received = [], dropped = [], skipped = [], latest = new Map();
+  const received = [], dropped = [], skipped = [], newer = [];
+  const latest = new Map(), heldLatest = new Map(), held = heldReplies(root);
   for (const { source, entry, error } of entries) {
     if (error) { dropped.push({ id: null, source, reason: error }); continue; }
     const unwrapped = unwrap(entry, 'cardId', 'reply');
     if (unwrapped.error) { dropped.push({ id: unwrapped.id ?? null, source, reason: unwrapped.error }); continue; }
+    const id = unwrapped.data.cardId;
+    if (held.has(id)) {
+      const previous = heldLatest.get(id);
+      if (!previous || replyTime(unwrapped.data) >= replyTime(previous)) heldLatest.set(id, unwrapped.data);
+      continue;
+    }
     const result = checkReply(root, unwrapped.data);
     if (result.error) { dropped.push({ id: unwrapped.data.cardId ?? null, source, reason: result.error }); continue; }
     const previous = latest.get(result.reply.cardId);
     if (!previous || replyTime(result.reply) >= replyTime(previous.reply)) latest.set(result.reply.cardId, result);
   }
-  // Keep the newest reply per card; one already in the inbox or handled is not taken again.
   for (const [id, { card, reply, notes }] of latest) {
-    const held = jsonFile(join(boardDir(root, 'inbox'), `${id}.json`)) ?? jsonFile(join(boardDir(root, 'done'), `${id}.json`));
-    if (held?.reply && replyTime(held.reply) >= replyTime(reply)) { skipped.push({ id, title: card.title }); continue; }
-    writeEntry(root, 'inbox', id, { card, reply, receivedAt: new Date(now).toISOString() });
+    writeEntry(root, 'inbox', id, { card, reply, receivedAt: new Date(now ?? Date.now()).toISOString() });
     received.push({ id, title: card.title, notes });
   }
-  return { received, dropped, skipped };
+  for (const [id, reply] of heldLatest) {
+    const file = `${id}.json`;
+    const saved = jsonFile(join(boardDir(root, 'inbox'), file)) ?? jsonFile(join(boardDir(root, 'done'), file));
+    if (saved?.reply && replyTime(reply) > replyTime(saved.reply)) {
+      newer.push({ id, time: reply.changedAt ?? reply.answeredAt });
+    } else {
+      skipped.push({ id, title: jsonFile(join(boardDir(root, 'sent'), file))?.title });
+    }
+  }
+  return { received, dropped, skipped, newer };
 }
 
 export function listReplies(cwd = process.cwd(), { session, since } = {}) {
@@ -315,8 +468,14 @@ export function listReplies(cwd = process.cwd(), { session, since } = {}) {
   return listIds(root, 'inbox')
     .map(id => ({ id, file: join(dir, `${id}.json`), ...jsonFile(join(dir, `${id}.json`)) }))
     .filter(entry => entry.card && entry.reply)
-    // A withdrawal made after the reply arrived still shows: the outbox or sent copy is newer than the inbox one.
-    .map(entry => ({ ...entry, withdrawn: entry.card.status === 'withdrawn' || ['outbox', 'sent'].some(box => jsonFile(join(boardDir(root, box), `${entry.id}.json`))?.status === 'withdrawn') }))
+    .map(entry => {
+      const sent = jsonFile(join(boardDir(root, 'sent'), `${entry.id}.json`));
+      const pending = jsonFile(join(boardDir(root, 'outbox'), `${entry.id}.json`));
+      // A queued withdrawal from before receipt is deferred while this reply is handled.
+      const withdrawn = entry.card.status === 'withdrawn' || sent?.status === 'withdrawn'
+        || (pending?.status === 'withdrawn' && (!entry.receivedAt || pending.changedAt > entry.receivedAt));
+      return { ...entry, withdrawn };
+    })
     .filter(entry => !session || (entry.card.sessions ?? []).some(name => name === session || name === 'all'))
     .filter(entry => after === null || replyTime(entry.reply) > after)
     .sort((a, b) => replyTime(a.reply) - replyTime(b.reply));
@@ -332,8 +491,7 @@ export function replyLine({ id, card, reply, withdrawn }) {
   return parts.join(' | ');
 }
 
-// Relay payloads. Each command prints arguments the agent passes unchanged to the ArtifactData tool,
-// so no relay step depends on the agent composing a write by hand.
+// Relay commands print tool arguments for an interactive session to pass on.
 const pluginRoot = fileURLToPath(new URL('../../', import.meta.url));
 export const pageTemplate = join(pluginRoot, 'skills', 'board', 'page.html');
 export function templateVersion(text = readFileSync(pageTemplate, 'utf8')) {
@@ -342,24 +500,62 @@ export function templateVersion(text = readFileSync(pageTemplate, 'utf8')) {
   return version;
 }
 const MAX_WRITES = 50;
+const MAX_WRITE_BYTES = 60_000;
+const mcp = (name, args) => ({ tool: `mcp__claude-artifacts__${name}`, args });
+const boardSlug = cwd => boardInfo(cwd)?.url ?? '<board URL>';
+const dbGet = (slug, path) => mcp('db_get', { slug, path });
+const dbQuery = (slug, collection, where, options) =>
+  mcp('db_query', { slug, collection, where: where.map(([field, op, value]) => ({ field, op, value })), ...options });
+const dbWrite = (slug, ops) => mcp('db_write', { slug, ops });
+const setOp = (path, data, ifVersion) => ({ op: 'set', path, data, ...(ifVersion === undefined ? {} : { ifVersion }) });
+
+function writeBatches(slug, ops) {
+  const batches = [], overhead = Buffer.byteLength(JSON.stringify(dbWrite(slug, [])));
+  let batch = dbWrite(slug, []), bytes = overhead;
+  for (const op of ops) {
+    const size = Buffer.byteLength(JSON.stringify(op));
+    if (batch.args.ops.length === MAX_WRITES || (batch.args.ops.length && bytes + 1 + size > MAX_WRITE_BYTES)) {
+      batches.push(batch);
+      batch = dbWrite(slug, []);
+      bytes = overhead;
+    }
+    bytes += size + Number(batch.args.ops.length > 0);
+    batch.args.ops.push(op);
+  }
+  if (batch.args.ops.length) batches.push(batch);
+  return batches;
+}
+
 // The board link rides along once the project has one; before that the agent adds it.
 const withUrl = (cwd, fields) => { const info = boardInfo(cwd); return info ? { url: info.url, ...fields } : fields; };
 const pullDir = root => join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'pull');
 const escapeHtml = text => String(text).replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
 export const shown = (root, file) => { const path = relative(root, file); return path && !path.startsWith('..') && !isAbsolute(path) ? path.replaceAll('\\', '/') : file; };
 
-export function pagePayload(cwd, { out, project, lang, ifVersion } = {}) {
+export function pagePayload(cwd, { out, project, lang, ifVersion, isNew, legacy } = {}) {
   const root = boardRoot(cwd), info = boardInfo(cwd);
   const template = readFileSync(pageTemplate, 'utf8'), version = templateVersion(template);
   const name = String(project ?? '').trim() || basename(root);
   const file = out ? resolve(cwd, out) : join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'page.html');
-  atomicWrite(file, template.replaceAll('__FF_PROJECT__', escapeHtml(name)), 0o644);
   const language = lang ?? info?.lang ?? 'en';
+  const data = { version, project: name, lang: language };
+  const slug = info?.url ?? '<published URL>';
+  if (!legacy && (isNew || ifVersion !== undefined)) return [dbWrite(slug, [setOp('meta/page', data, ifVersion)])];
+  atomicWrite(file, template.replaceAll('__FF_PROJECT__', escapeHtml(name)), 0o644);
+  if (!legacy) {
+    const files = [{ as: 'index.html', path: file }];
+    const calls = info
+      ? [mcp('get_artifact', { slug }), mcp('publish_files', { slug, base_version: '<get_artifact base_version>', files })]
+      : [mcp('publish_files', { files, title: `Forge Flow board for ${name}`, icon: 'board' }),
+        mcp('read_declaration', { slug }), mcp('declare_capabilities', { slug, base_version: '<read_declaration base_version>', capabilities: { db: {} } })];
+    calls.push(dbGet(slug, 'meta/page'));
+    return calls;
+  }
   const description = language === 'zh' ? `${name} 的 Forge Flow 看板：卡住工作的问题、待确认的临时值、通知和会话消息。`
     : `Forge Flow board for ${name}: what blocks the work, values to confirm, notices, and session messages.`;
   // A linked board is refreshed in place: same link, capabilities kept, and the Artifact tool wants it read first.
   const publish = info ? { file_path: file, url: info.url, description } : { file_path: file, icon: 'board', description, capabilities: { db: {} } };
-  const meta = withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'page', data: { version, project: name, lang: language }, ...(ifVersion ? { if_version: ifVersion } : {}) });
+  const meta = withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'page', data, ...(ifVersion ? { if_version: ifVersion } : {}) });
   return { publish, ...(info ? { read: { action: 'read', url: info.url } } : {}), meta };
 }
 
@@ -387,23 +583,61 @@ function versionMap(args) {
   return versions;
 }
 
-// New cards go up in one batch. A card pushed before (a withdrawal) already exists on the board, and the tool
-// refuses an unpinned write to it, so it waits for its version: ff board push <id@version>.
-export function pushPayload(cwd, args = []) {
+// A withdrawal of a sent card waits for the version of the remote row.
+export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
   const versions = versionMap(args), root = boardRoot(cwd), cards = pendingCards(cwd), sent = new Set(listIds(root, 'sent'));
   for (const id of versions.keys()) if (!cards.some(card => card.id === id)) throw new Error(`${id} is not in the outbox.`);
+  const withdrawals = new Set(cards.filter(card => sent.has(card.id)).map(card => card.id));
+  const waiting = new Set(), done = new Set(listIds(root, 'done'));
+  for (const { source, entry, error } of entries) {
+    if (error) console.error(`- ${source}: ${error}`);
+    else if (withdrawals.has(entry.id)) {
+      if (['answered', 'claimed'].includes(entry.data?.status) && !done.has(entry.id)) waiting.add(entry.id);
+      else if (!versions.has(entry.id)) {
+        if (Number.isInteger(entry.version) && entry.version > 0) versions.set(entry.id, entry.version);
+        else console.error(`- ${source}: missing or invalid version for ${entry.id}`);
+      }
+    }
+  }
+  const slug = legacy ? null : boardSlug(cwd);
   const changedAt = new Date().toISOString();
   const writes = [], needVersion = [];
   let more = 0;
   for (const { file, ...card } of cards) {
+    const inInbox = withdrawals.has(card.id) && existsSync(join(boardDir(root, 'inbox'), `${card.id}.json`));
+    if (inInbox || waiting.has(card.id)) {
+      console.error(`- ${card.id}: withdrawal deferred; ${inInbox
+        ? 'the answer is in the inbox. Run ff board apply or handle it before withdrawing.'
+        : 'it has an answer waiting. The next sync will collect it. Handle the reply before withdrawing.'}`);
+      continue;
+    }
     const version = versions.get(card.id);
-    if (version === undefined && sent.has(card.id)) { needVersion.push(card.id); continue; }
-    if (writes.length === MAX_WRITES) { more++; continue; }
-    try { atomicWrite(file, `${JSON.stringify({ ...card, changedAt }, null, 2)}\n`); }
-    catch (error) { console.error(`- ${card.id}: cannot refresh changedAt: ${error.message}`); continue; }
-    const write = { op: 'set', collection: 'cards', doc_id: card.id, file_path: file };
-    if (version !== undefined) write.if_version = version;
+    if (version === undefined && withdrawals.has(card.id)) { needVersion.push(card.id); continue; }
+    if (legacy && writes.length === MAX_WRITES) { more++; continue; }
+    const local = { ...card, changedAt }, data = boardCardData(local);
+    const withdrawn = card.status === 'withdrawn';
+    const inline = withdrawn || (legacy && JSON.stringify(local.items) !== JSON.stringify(data.items));
+    const write = legacy
+      ? { op: 'set', collection: 'cards', doc_id: card.id, ...(inline ? { data } : { file_path: file }), ...(version === undefined ? {} : { if_version: version }) }
+      : setOp(`cards/${card.id}`, data, version);
+    if (!legacy && Buffer.byteLength(JSON.stringify(dbWrite(slug, [write]))) > MAX_WRITE_BYTES) {
+      console.error(`- ${card.id}: card exceeds the ${MAX_WRITE_BYTES}-byte write limit and stays in the outbox.`);
+      continue;
+    }
+    // Keep the local withdrawal time so a failed remote write cannot hide a later reply.
+    if (!withdrawn) {
+      try { atomicWrite(file, `${JSON.stringify(local, null, 2)}\n`); }
+      catch (error) { console.error(`- ${card.id}: cannot refresh changedAt: ${error.message}`); continue; }
+    }
     writes.push(write);
+  }
+  if (!legacy) {
+    const queries = [];
+    for (let i = 0; i < needVersion.length; i += MAX_WRITES) {
+      const ids = needVersion.slice(i, i + MAX_WRITES);
+      queries.push(dbQuery(slug, 'cards', [['id', 'in', ids]], { limit: ids.length }));
+    }
+    return [...writeBatches(slug, writes), ...queries];
   }
   const result = { payload: writes.length ? withUrl(cwd, { action: 'batch', writes }) : null, ids: writes.map(write => write.doc_id), needVersion };
   if (needVersion.length) result.versionQuery = withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['id', 'in', needVersion]] } });
@@ -411,18 +645,83 @@ export function pushPayload(cwd, args = []) {
   return result;
 }
 
-export function pullPayload(cwd, { out } = {}) {
+export function pullPayload(cwd, { out, legacy } = {}) {
+  const where = [['machine', '==', hostname()], ['status', 'in', ['answered', 'claimed']]];
+  // Held cards may still be claimed remotely while their close writes are pending.
+  const limit = Math.min(1000, MAX_WRITES + heldReplies(boardRoot(cwd)).size);
+  if (!legacy) return dbQuery(boardSlug(cwd), 'cards', where, { limit });
   const dir = out ? resolve(cwd, out) : null;
   return {
-    cards: withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['machine', '==', hostname()], ['status', '==', 'answered']], limit: MAX_WRITES } }),
-    replies: `Claim the cards that came back: ff board claim <id@version>... and pass its payload on. If the batch names a card whose version moved, another session has it: run claim again without that card. Then run ff board replies-query <claimed ids...>${dir ? ` --out "${dir}"` : ''}, pass its payload on, and run ff board receive with its receive path.`,
+    cards: withUrl(cwd, { action: 'query', collection: 'cards', query: { where, limit } }),
+    replies: `Claim the cards that came back: ff board claim <id@version>... in groups of at most ${MAX_WRITES} and pass its payload on if it has writes. Already held cards are skipped. If a version moved, run claim again without that card. Then run ff board replies-query <claimed ids...>${dir ? ` --out "${dir}"` : ''}, pass its payload on, and run ff board receive with its receive path.`,
   };
 }
 
-export function repliesQuery(cwd, ids, { out } = {}) {
+function hasSession(card, name) {
+  return card.from === name || [card.to, card.sessions].some(names => Array.isArray(names) && names.includes(name));
+}
+
+function moveSession(card, from, to) {
+  if ([card.to, card.sessions].some(names => names != null && !Array.isArray(names))) return null;
+  const replace = name => name === from ? to : name;
+  const names = list => [...new Set((list ?? []).map(replace))];
+  return { from: replace(card.from), to: names(card.to), sessions: names(card.sessions) };
+}
+
+async function handover(cwd, { from, to, entries }) {
+  const root = await prepare(cwd), slug = boardSlug(cwd), pushed = new Set();
+  const moved = { outbox: 0, sent: 0, inbox: 0 };
+  for (const box of Object.keys(moved)) {
+    for (const id of listIds(root, box)) {
+      const entry = jsonFile(join(boardDir(root, box), `${id}.json`));
+      const card = box === 'inbox' ? entry?.card : entry;
+      if (!card) { console.error(`- ${box}/${id}: cannot read card`); continue; }
+      const matchesFrom = hasSession(card, from);
+      // A rejected remote write can be retried after the local card has moved.
+      if (box === 'sent' && (matchesFrom || hasSession(card, to))) pushed.add(id);
+      if (!matchesFrom || from === to) continue;
+      const routing = moveSession(card, from, to);
+      if (!routing) { console.error(`- ${box}/${id}: invalid to or sessions`); continue; }
+      const updated = { ...card, ...routing };
+      try { writeEntry(root, box, id, box === 'inbox' ? { ...entry, card: updated } : updated); }
+      catch (error) { console.error(`- ${box}/${id}: ${error.message}`); continue; }
+      moved[box]++;
+    }
+  }
+  console.error(`Handover ${JSON.stringify(from)} → ${JSON.stringify(to)}: outbox ${moved.outbox}, sent ${moved.sent}, inbox ${moved.inbox}.`);
+  console.error(`Broadcasts addressed to the old name outside those cards are not moved. Read them with ff board messages --session ${JSON.stringify(from)}.`);
+  if (entries === undefined) {
+    const calls = [], ids = from === to ? [] : [...pushed];
+    for (let i = 0; i < ids.length; i += MAX_WRITES) {
+      const batch = ids.slice(i, i + MAX_WRITES);
+      calls.push(dbQuery(slug, 'cards', [['id', 'in', batch]], { limit: batch.length }));
+    }
+    if (calls.length) console.error(`Checking ${ids.length} pushed card(s). Run the version queries, then rerun handover with the same names and --stdin for each result.`);
+    printCalls(calls, false);
+    return;
+  }
+  const ops = [];
+  for (const { source, entry, error } of entries) {
+    if (error) { console.error(`- ${source}: ${error}`); continue; }
+    if (!pushed.has(entry.id) || from === to || !hasSession(entry.data, from)) continue;
+    if (!Number.isInteger(entry.version) || entry.version < 1) {
+      console.error(`- ${source}: missing or invalid version for ${entry.id}`);
+      continue;
+    }
+    const data = moveSession(entry.data, from, to);
+    if (!data) { console.error(`- ${source}: invalid to or sessions for ${entry.id}`); continue; }
+    ops.push({ op: 'merge', path: `cards/${entry.id}`, data, ifVersion: entry.version });
+  }
+  console.error(`Prepared ${ops.length} pushed card update(s).`);
+  printCalls(writeBatches(slug, ops), false);
+}
+
+export function repliesQuery(cwd, ids, { out, legacy } = {}) {
+  const where = [['cardId', 'in', ids]], limit = Math.min(1000, Math.max(ids.length, 1));
+  if (!legacy) return dbQuery(boardSlug(cwd), 'replies', where, { limit });
   const dir = out ? resolve(cwd, out) : pullDir(boardRoot(cwd));
   return {
-    payload: withUrl(cwd, { action: 'query', collection: 'replies', query: { where: [['cardId', 'in', ids]], limit: Math.min(1000, Math.max(ids.length, 1)) }, out_dir: dir }),
+    payload: withUrl(cwd, { action: 'query', collection: 'replies', query: { where, limit }, out_dir: dir }),
     receive: join(dir, 'replies'),
   };
 }
@@ -433,11 +732,22 @@ const lastMessageCheck = (root, key) => jsonFile(join(boardDir(root, 'seen'), `$
 const MESSAGE_OVERLAP = 10 * 60 * 1000;
 const MESSAGE_PAGE_SIZE = 200;
 
-async function messagesQuery(cwd, { session }) {
-  const name = sessionName(cwd, session), root = await prepare(cwd), key = messageKey(name);
+async function messagesQuery(cwd, { session, legacy }) {
+  const resolved = sessionInfo(cwd, session), root = await prepare(cwd), key = messageKey(resolved.name);
+  const { name } = resolved;
+  rememberSession(resolved);
   const check = lastMessageCheck(root, key);
   const now = Date.now();
   const since = new Date(check?.changedAt ? Date.parse(check.changedAt) - MESSAGE_OVERLAP : now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  // Leave room for new cards after the rows already read inside the overlap.
+  const limit = Math.min(1000, MESSAGE_PAGE_SIZE + Object.keys(check?.ids ?? {}).length);
+  const firstCheck = () => {
+    if (!check) writeEntry(root, 'seen', key, { firstCheckAt: new Date(now).toISOString(), changedAt: null, ids: {} });
+  };
+  if (!legacy) {
+    firstCheck();
+    return dbQuery(boardSlug(cwd), 'cards', [['zone', '==', 'broadcast'], ['changedAt', '>', since]], { orderBy: 'changedAt', limit });
+  }
   const dir = join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'messages', key);
   const cards = join(dir, 'cards'), sessionFile = join(dir, 'session.json');
   const output = lstatSync(cards, { throwIfNoEntry: false });
@@ -448,22 +758,20 @@ async function messagesQuery(cwd, { session }) {
     }
   }
   atomicWrite(sessionFile, `${JSON.stringify({ session: name })}\n`);
-  if (!check) writeEntry(root, 'seen', key, { firstCheckAt: new Date(now).toISOString(), changedAt: null, ids: {} });
-  // Leave room for new cards after the rows already read inside the overlap.
-  const limit = Math.min(1000, MESSAGE_PAGE_SIZE + Object.keys(check?.ids ?? {}).length);
+  firstCheck();
   return {
     payload: withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['changedAt', '>', since]], orderBy: [['changedAt', 'asc']], limit }, out_dir: dir }),
     next: cards,
   };
 }
 
-async function readMessages(cwd, path, session) {
-  const input = resolve(cwd, path);
-  const metadata = jsonFile(join(input, 'session.json'));
-  const saved = metadata ?? (basename(input) === 'cards' ? jsonFile(join(dirname(input), 'session.json')) : null);
-  const name = sessionName(cwd, session ?? saved?.session), key = messageKey(name);
-  const entries = readEntries(metadata ? join(input, 'cards') : input, 'messages');
-  const root = entries.length || saved ? await prepare(cwd) : boardRoot(cwd);
+async function readMessages(cwd, path, session, pasted) {
+  const input = path === undefined ? null : resolve(cwd, path);
+  const metadata = input && jsonFile(join(input, 'session.json'));
+  const saved = metadata ?? (input && basename(input) === 'cards' ? jsonFile(join(dirname(input), 'session.json')) : null);
+  const resolved = sessionInfo(cwd, session ?? saved?.session), { name } = resolved, key = messageKey(name);
+  const entries = pasted ?? readEntries(metadata ? join(input, 'cards') : input, 'messages');
+  const root = boardRoot(cwd);
   const lastCheck = lastMessageCheck(root, key);
   const firstCheckAt = lastCheck ? lastCheck.firstCheckAt : new Date().toISOString();
   const firstCheckTime = Date.parse(firstCheckAt);
@@ -472,13 +780,14 @@ async function readMessages(cwd, path, session) {
   const windowStart = previous - MESSAGE_OVERLAP;
   let latest = previous;
   const ids = new Map(Object.entries(lastCheck?.ids ?? {}));
-  let newCards = 0;
+  let newCards = 0, badPaste = false;
   const messages = [];
   for (const { source, entry, error } of entries) {
     const { data: card, error: problem } = error ? { error } : unwrap(entry, 'id', 'card');
     const time = typeof card?.changedAt === 'string' ? Date.parse(card.changedAt) : NaN;
     if (problem || !Number.isFinite(time) || typeof card.id !== 'string' || !card.id) {
       console.error(`- ${source}: ${problem ?? (!Number.isFinite(time) ? 'invalid changedAt' : 'invalid id')}`);
+      if (pasted) badPaste = true;
       continue;
     }
     if (time > latest) { latest = time; changedAt = card.changedAt; }
@@ -494,6 +803,12 @@ async function readMessages(cwd, path, session) {
     }
     messages.push({ time, line: `${tag} ${oneLine(card.id)} ${oneLine(card.title)} | ${clip(oneLine(card.body), 500)}` });
   }
+  if (badPaste) {
+    console.error('The seen cursor is unchanged. Paste the result again.');
+    return;
+  }
+  if (entries.length || saved || resolved.file) await prepare(cwd);
+  rememberSession(resolved);
   console.log(messages.length ? messages.sort((a, b) => a.time - b.time).map(message => message.line).join('\n') : 'No new messages.');
   if (newCards || latest > previous) {
     writeEntry(root, 'seen', key, { firstCheckAt, changedAt, ids: Object.fromEntries([...ids].filter(([, time]) => time > latest - MESSAGE_OVERLAP)) });
@@ -501,10 +816,17 @@ async function readMessages(cwd, path, session) {
   if (newCards >= MESSAGE_PAGE_SIZE) console.log('More messages may be waiting. Run ff board messages again.');
 }
 
-export function statusPayload(cwd, args, status, now = Date.now()) {
+export function statusPayload(cwd, args, status, now = Date.now(), legacy = false) {
   const versions = versionMap(args);
-  if (versions.size > MAX_WRITES) throw new Error(`At most ${MAX_WRITES} cards per batch; split the list.`);
+  if (status === 'claimed') {
+    const held = heldReplies(boardRoot(cwd)), skipped = [...versions.keys()].filter(id => held.has(id));
+    for (const id of skipped) versions.delete(id);
+    if (skipped.length) console.error(`Already held: ${skipped.join(', ')}`);
+    if (!versions.size) return [];
+  }
+  if (legacy && versions.size > MAX_WRITES) throw new Error(`At most ${MAX_WRITES} cards per batch; split the list.`);
   const changedAt = new Date(now).toISOString();
+  if (!legacy) return writeBatches(boardSlug(cwd), [...versions].map(([id, ifVersion]) => ({ op: 'update', path: `cards/${id}`, data: { status, changedAt }, ifVersion })));
   return withUrl(cwd, { action: 'batch', writes: [...versions].map(([id, version]) => ({ op: 'update', collection: 'cards', doc_id: id, data: { status, changedAt }, if_version: version })) });
 }
 
@@ -536,28 +858,33 @@ export async function progressData(cwd, { plan: explicit, now = Date.now() } = {
   };
 }
 
-export async function progressPayload(cwd, { ifVersion, ...options } = {}) {
-  return withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'progress', data: await progressData(cwd, options), ...(ifVersion ? { if_version: ifVersion } : {}) });
+export async function progressPayload(cwd, { ifVersion, legacy, ...options } = {}) {
+  const data = await progressData(cwd, options);
+  if (!legacy) return dbWrite(boardSlug(cwd), [setOp('meta/progress', data, ifVersion)]);
+  return withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'progress', data, ...(ifVersion ? { if_version: ifVersion } : {}) });
 }
 
-const usage = 'usage: ff board [post|withdraw|pending|sent|receive|replies|done|page|link|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
+const usage = 'usage: ff board [--tool artifactdata] [session|handover|post|preview|withdraw|pending|sent|receive|replies|done|page|link|sync|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
+const switches = ['--stdin', '--allow-long', '--direct', '--new'];
 const postFlags = { '--zone': 'zone', '--title': 'title', '--body': 'body', '--session': 'session', '--to': 'to', '--due': 'due', '--urgency': 'urgency', '--ref': 'ref', '--json': 'json' };
 
 function parsePost(args) {
   const options = {}, items = [];
+  let allowLong = false;
   for (let i = 0; i < args.length; i++) {
     const flag = args[i], value = args[i + 1];
+    if (flag === '--allow-long') { allowLong = true; continue; }
     if (flag !== '--item' && !Object.hasOwn(postFlags, flag)) throw new Error(`Unknown board post option: ${flag}`);
     if (value === undefined || value.startsWith('--')) throw new Error(`${flag} needs a value`);
     i++;
     if (flag === '--item') items.push(parseItem(value));
     else options[postFlags[flag]] = value;
   }
-  return { options, items };
+  return { options, items, allowLong };
 }
 
 function postFields(cwd, args) {
-  const { options, items } = parsePost(args);
+  const { options, items, allowLong } = parsePost(args);
   let fields = {};
   if (options.json) {
     const path = resolve(cwd, options.json);
@@ -567,21 +894,22 @@ function postFields(cwd, args) {
   }
   fields = { ...fields, ...options };
   if (items.length) fields.items = items;
-  return fields;
+  return { fields, allowLong };
 }
 
-// Flags with one value each; `count` fixes how many positional arguments the command takes.
+// `count` fixes how many positional arguments the command takes.
 export function flags(args, allowed, name, count) {
   const options = {}, positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     if (!allowed.includes(arg)) throw new Error(`Unknown board ${name} option: ${arg}`);
+    if (switches.includes(arg)) { options[arg.slice(2)] = true; continue; }
     const value = args[++i];
     if (value === undefined || value.startsWith('--')) throw new Error(`${arg} needs a value`);
     options[arg.slice(2)] = value;
   }
-  if (count !== undefined && positional.length !== count) throw new Error(`usage: ff board ${name}${count ? ' <url>' : ''} ${allowed.map(flag => `[${flag} <value>]`).join(' ')}`.trim());
+  if (count !== undefined && positional.length !== count) throw new Error(`usage: ff board ${name}${count ? ' <url>' : ''} ${allowed.map(flag => switches.includes(flag) ? `[${flag}]` : `[${flag} <value>]`).join(' ')}`.trim());
   return { options, positional };
 }
 const langFlag = value => {
@@ -593,7 +921,63 @@ const versionFlag = value => {
   if (!/^[1-9]\d{0,15}$/.test(value)) throw new Error(`--if-version must be a positive whole number, not "${value}"`);
   return Number(value);
 };
-const printJson = value => console.log(JSON.stringify(value, null, 2));
+const printJson = (value, legacy) => console.log(JSON.stringify(value, null, legacy ? 2 : undefined));
+const printCalls = (calls, legacy) => printJson(calls.length === 1 ? calls[0] : calls, legacy);
+const pageMetaNext = command => `After db_get, rerun ff board ${command} with --if-version <version> if meta/page exists, or --new if it is missing. Use the same options for its write.`;
+
+function pastedEntries(options) {
+  if (options.stdin && options.json !== undefined) throw new Error('Use one of --stdin or --json.');
+  if (!options.stdin && options.json === undefined) return undefined;
+  return queryEntries(options.stdin ? readFileSync(0, 'utf8') : options.json);
+}
+
+function relayInput(args, name, allowed = []) {
+  const { options, positional } = flags(args, [...allowed, '--stdin', '--json'], name);
+  const pasted = options.stdin || options.json !== undefined;
+  if (positional.length !== (pasted ? 0 : 1)) throw new Error(`usage: ff board ${name} <file or directory | --stdin | --json <text>>`);
+  return { path: positional[0], entries: pastedEntries(options), session: options.session };
+}
+
+async function relayRound(cwd, { session }) {
+  if (!boardInfo(cwd)) { console.log('No board linked.'); return; }
+  const resolved = sessionInfo(cwd, session), { name } = resolved;
+  const root = resolved.file ? await prepare(cwd) : boardRoot(cwd);
+  rememberSession(resolved);
+  const local = command => `ff board${process.env.FF_BOARD_TOOL === 'artifactdata' ? ' --tool mcp' : ''} ${command}`;
+  const recipient = `--session ${JSON.stringify(name)}`;
+  const queued = listIds(root, 'outbox'), inbox = listIds(root, 'inbox');
+  const handled = new Set([...inbox, ...listIds(root, 'done')]);
+  const checkAnswers = queued.length || listIds(root, 'sent').some(id =>
+    !handled.has(id) && jsonFile(join(boardDir(root, 'sent'), `${id}.json`))?.status !== 'withdrawn');
+  if (!checkAnswers && !inbox.length) {
+    console.log(`Nothing queued. Check broadcasts with ${local(`messages ${recipient}`)}.`);
+    return;
+  }
+  const steps = [];
+  if (queued.length) {
+    for (const call of pushPayload(cwd)) {
+      steps.push(call);
+      steps.push(call.args.ops
+        ? `${local(`sent ${call.args.ops.map(op => op.path.slice('cards/'.length)).join(' ')}`)} after the write succeeds.`
+        : `${local('push --stdin')} with the version query result. Run its writes, then mark successful writes sent.`);
+    }
+  }
+  if (checkAnswers) {
+    steps.push(pullPayload(cwd),
+      `${local('claim <id@version>...')} with answered or claimed rows. Already held cards are skipped. Keep the versions returned by successful claims. Skip the reply steps when there are no claim writes.`,
+      `${local('replies-query <claimed ids>')} for successful claims.`,
+      `${local('receive --stdin')} with the replies-query result.`);
+  }
+  steps.push(
+    `${local('apply')} for repository replies in the inbox, if any.`,
+    `${local(`replies ${recipient}`)} for other inbox replies. Handle them, then run ${local('done <handled ids>')}.`,
+    `${local('close <id@version>...')} for handled replies, with the claim versions or current card versions.`);
+  steps.push(await messagesQuery(cwd, { session: name }),
+    `${local(`messages-read --stdin ${recipient}`)} with the messages query result.`,
+    dbGet(boardSlug(cwd), 'meta/progress'),
+    `${local('progress')} with --if-version <version> if meta/progress exists.`);
+  for (const [index, step] of steps.entries()) console.log(`${index + 1}. ${typeof step === 'string' ? step : JSON.stringify(step)}`);
+}
 
 const idsOrUsage = (args, name) => {
   if (!args.length) throw new Error(`usage: ff board ${name} <id...>`);
@@ -601,6 +985,13 @@ const idsOrUsage = (args, name) => {
 };
 
 export async function board(args = [], cwd = process.cwd()) {
+  const toolIndex = args.indexOf('--tool');
+  const tool = toolIndex < 0 ? process.env.FF_BOARD_TOOL : args[toolIndex + 1];
+  if (toolIndex >= 0) {
+    if (tool !== 'artifactdata' && tool !== 'mcp') throw new Error('--tool needs artifactdata or mcp.');
+    args = args.toSpliced(toolIndex, 2);
+  }
+  const legacy = tool === 'artifactdata';
   const [command, ...rest] = args;
   if (command === undefined) {
     const info = boardInfo(cwd), counts = boardCounts(cwd), file = boardFile(cwd);
@@ -609,20 +1000,50 @@ export async function board(args = [], cwd = process.cwd()) {
     else console.log('No board yet.');
     // The relay collects only cards whose machine matches this name, so it must be the value postCard writes.
     console.log(`Machine: ${hostname()}`);
-    console.log(`Session: ${sessionName(cwd)}`);
+    console.log(sessionLine(sessionInfo(cwd)));
     console.log(`Unsent cards: ${counts.pending}`);
     console.log(`Replies to handle: ${counts.replies}`);
     return 0;
   }
+  if (command === 'session') {
+    const { positional } = flags(rest, [], command);
+    const [name] = positional.map(value => cleanSessionName(value.trim()));
+    if (positional.length > 1 || name === '') throw new Error('usage: ff board session [<name>]');
+    if (name !== undefined) {
+      if (process.env.FF_CHILD === '1') throw new Error('Child processes must pass --session <name> to the board command.');
+      await prepare(cwd);
+      saveSession(sessionFile(cwd, process.env.CLAUDE_CODE_SESSION_ID), name);
+      console.log(sessionLine({ name, source: 'saved' }));
+    } else console.log(sessionLine(sessionInfo(cwd)));
+    return 0;
+  }
+  if (command === 'handover') {
+    const { options } = flags(rest, ['--from', '--to', '--stdin', '--json'], command, 0);
+    const from = options.from?.trim(), to = options.to?.trim();
+    if (!from || !to) throw new Error('usage: ff board handover --from <name> --to <name> [--stdin | --json <text>]');
+    await handover(cwd, { from: cleanSessionName(from), to: cleanSessionName(to), entries: pastedEntries(options) });
+    return 0;
+  }
   if (command === 'post') {
-    const notes = [];
-    const card = await postCard(cwd, postFields(cwd, rest), { notes });
+    const notes = [], { fields, allowLong } = postFields(cwd, rest);
+    const card = await postCard(cwd, fields, { notes, allowLong });
     for (const note of notes) console.error(note);
-    console.log(card.id);
+    if (card) console.log(`${card.id} (${cardBytes(card)} bytes)\nNext: ff board sync.`);
+    return 0;
+  }
+  if (command === 'preview') {
+    if (rest.length !== 1) throw new Error('usage: ff board preview <id|draft file>');
+    const [target] = rest;
+    if (!cardId.test(target)) return (await import('./boardsync.mjs')).boardSync(command, rest, cwd);
+    const root = boardRoot(cwd);
+    const card = jsonFile(join(boardDir(root, 'outbox'), `${target}.json`)) ?? jsonFile(join(boardDir(root, 'sent'), `${target}.json`));
+    if (!card) throw new Error(`No card ${target} in the outbox or sent.`);
+    console.log(cardPreview(card));
     return 0;
   }
   if (command === 'withdraw') {
-    if (rest.length !== 1) throw new Error('usage: ff board withdraw <id>');
+    if (rest.includes('--source')) return (await import('./boardsync.mjs')).boardSync(command, rest, cwd);
+    if (rest.length !== 1) throw new Error('usage: ff board withdraw <id> | --source decisions|plan');
     console.log((await withdrawCard(cwd, rest[0])).id);
     return 0;
   }
@@ -641,13 +1062,15 @@ export async function board(args = [], cwd = process.cwd()) {
     return missing.length ? 1 : 0;
   }
   if (command === 'receive') {
-    if (rest.length !== 1) throw new Error('usage: ff board receive <file or directory>');
-    if (!rest[0].toLowerCase().endsWith('.json') && !existsSync(resolve(cwd, rest[0]))) console.log(`Nothing at ${resolve(cwd, rest[0])}; no replies to take in.`);
-    const { received, dropped, skipped } = await receiveReplies(cwd, rest[0]);
+    const { path, entries } = relayInput(rest, command);
+    if (path !== undefined && !path.toLowerCase().endsWith('.json') && !existsSync(resolve(cwd, path))) console.log(`Nothing at ${resolve(cwd, path)}; no replies to take in.`);
+    const { received, dropped, skipped, newer } = await receiveReplies(cwd, entries ?? path);
+    await rememberRelaySession(cwd);
     console.log(`Received ${received.length}, dropped ${dropped.length}${skipped.length ? `, already held ${skipped.length}` : ''}.`);
     for (const entry of received) console.log(`+ ${entry.id} ${oneLine(entry.title)}${entry.notes.length ? ` (${entry.notes.join('; ')})` : ''}`);
     for (const entry of dropped) console.log(`- ${entry.id ?? entry.source}: ${entry.reason}`);
     for (const entry of skipped) console.log(`= ${entry.id} ${oneLine(entry.title)}`);
+    for (const entry of newer) console.log(`newer reply not taken: ${entry.id} ${oneLine(entry.time)}`);
     return 0;
   }
   if (command === 'replies') {
@@ -664,56 +1087,96 @@ export async function board(args = [], cwd = process.cwd()) {
     return 0;
   }
   if (command === 'page') {
-    const { options } = flags(rest, ['--out', '--project', '--lang', '--if-version'], command, 0);
-    const lang = langFlag(options.lang), ifVersion = versionFlag(options['if-version']);
-    const result = pagePayload(cwd, { out: options.out, project: options.project, lang, ifVersion });
-    printJson(result);
+    const { options } = flags(rest, ['--out', '--project', '--lang', '--if-version', ...(legacy ? [] : ['--new'])], command, 0);
+    const lang = langFlag(options.lang), ifVersion = versionFlag(options['if-version']), isNew = options.new;
+    if (ifVersion !== undefined && isNew) throw new Error('Use one of --if-version or --new.');
+    const result = pagePayload(cwd, { out: options.out, project: options.project, lang, ifVersion, isNew, legacy });
+    printJson(result, legacy);
     if (result.read && !ifVersion) console.error('meta/page already exists on a linked board: get it (collection meta, doc page) and rerun with --if-version <version>, or the set is refused.');
+    if (!legacy && result.length > 1) {
+      if (result[0].tool.endsWith('__get_artifact')) {
+        console.error('Use the base_version from get_artifact for publish_files.');
+      } else {
+        console.error('Replace <published URL> with the URL from publish_files and use the base_version from read_declaration to declare db.');
+      }
+      console.error(pageMetaNext('page'));
+    }
     return 0;
   }
   if (command === 'link') {
-    const { options, positional } = flags(rest, ['--lang'], command, 1);
+    const { options, positional } = flags(rest, legacy ? ['--lang'] : ['--lang', '--if-version', '--new'], command, 1);
+    const ifVersion = versionFlag(options['if-version']);
+    if (ifVersion !== undefined && options.new) throw new Error('Use one of --if-version or --new.');
     const { file, value, langChanged } = linkBoard(cwd, positional[0], { lang: langFlag(options.lang) });
-    console.log(`Linked ${value.url}: page version ${value.pageVersion}, language ${value.lang}. Commit ${shown(boardRoot(cwd), file)}.`);
-    if (langChanged) console.log('The language changed: run ff board page and write its meta payload so the page follows.');
+    const notice = legacy ? console.log : console.error;
+    notice(`Linked ${value.url}: page version ${value.pageVersion}, language ${value.lang}. Commit ${shown(boardRoot(cwd), file)}.`);
+    if (legacy && langChanged) notice('The language changed: run ff board page and write its meta payload so the page follows.');
+    if (!legacy) {
+      const data = { version: value.pageVersion, project: basename(boardRoot(cwd)), lang: value.lang };
+      const op = ifVersion === undefined ? setOp('meta/page', data)
+        : { op: 'merge', path: 'meta/page', data: { lang: value.lang }, ifVersion };
+      if (ifVersion === undefined && !options.new) {
+        notice(pageMetaNext('link <url>'));
+        printJson(dbGet(value.url, 'meta/page'), false);
+      } else printJson(dbWrite(value.url, [op]), false);
+    }
+    return 0;
+  }
+  if (command === 'sync') {
+    const { options } = flags(rest, ['--session'], command, 0);
+    if (legacy) console.log('Sync uses MCP tools. With ArtifactData, run the individual commands.');
+    else await relayRound(cwd, options);
     return 0;
   }
   if (command === 'push') {
-    printJson(pushPayload(cwd, rest));
+    const { options, positional } = flags(rest, legacy ? [] : ['--stdin', '--json'], command);
+    const result = pushPayload(cwd, positional, { legacy, entries: pastedEntries(options) });
+    await rememberRelaySession(cwd);
+    if (legacy) printJson(result, true);
+    else printCalls(result, false);
     return 0;
   }
   if (command === 'pull') {
     const { options } = flags(rest, ['--out'], command, 0);
-    printJson(pullPayload(cwd, options));
+    await rememberRelaySession(cwd);
+    printJson(pullPayload(cwd, { ...options, legacy }), legacy);
     return 0;
   }
   if (command === 'replies-query') {
     const { options, positional } = flags(rest, ['--out'], command);
     if (!positional.length) throw new Error('usage: ff board replies-query <id...> [--out <dir>]');
-    printJson(repliesQuery(cwd, [...new Set(positional.map(checkId))], options));
+    const result = repliesQuery(cwd, [...new Set(positional.map(checkId))], { ...options, legacy });
+    await rememberRelaySession(cwd);
+    printJson(result, legacy);
     return 0;
   }
   if (command === 'messages') {
     const { options } = flags(rest, ['--session'], command, 0);
-    printJson(await messagesQuery(cwd, options));
+    printJson(await messagesQuery(cwd, { ...options, legacy }), legacy);
     return 0;
   }
   if (command === 'messages-read') {
-    const { options, positional } = flags(rest, ['--session'], command);
-    if (positional.length !== 1) throw new Error('usage: ff board messages-read <file or directory> [--session <name>]');
-    await readMessages(cwd, positional[0], options.session);
+    const { path, entries, session } = relayInput(rest, command, ['--session']);
+    await readMessages(cwd, path, session, entries);
     return 0;
   }
   if (command === 'claim' || command === 'close') {
     if (!rest.length) throw new Error(`usage: ff board ${command} <id@version>...`);
-    printJson(statusPayload(cwd, rest, command === 'claim' ? 'claimed' : 'done'));
+    const result = statusPayload(cwd, rest, command === 'claim' ? 'claimed' : 'done', Date.now(), legacy);
+    await rememberRelaySession(cwd);
+    if (legacy) printJson(result, true);
+    else printCalls(result, false);
     return 0;
   }
   if (command === 'progress') {
     const { options } = flags(rest, ['--plan', '--if-version'], command, 0);
     const ifVersion = versionFlag(options['if-version']);
-    printJson(await progressPayload(cwd, { plan: options.plan, ifVersion }));
-    if (!ifVersion) console.error('Once meta/progress exists, get it (collection meta, doc progress) and pass --if-version <version>, or the set is refused.');
+    const result = await progressPayload(cwd, { plan: options.plan, ifVersion, legacy });
+    await rememberRelaySession(cwd);
+    printJson(result, legacy);
+    if (!ifVersion) console.error(legacy
+      ? 'Once meta/progress exists, get it (collection meta, doc progress) and pass --if-version <version>, or the set is refused.'
+      : 'If meta/progress exists, get its version with db_get and rerun with --if-version <version> before writing.');
     return 0;
   }
   if (command === 'guide') {
