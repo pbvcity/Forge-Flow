@@ -1,6 +1,6 @@
 <title>__FF_PROJECT__ board</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="ff-board-version" content="8">
+<meta name="ff-board-version" content="9">
 <style>
 /* Layout: zones are panels side by side across the canvas on wide screens (Blocking first and widest);
    below 720px a tab bar switches between them. Card detail opens as a side drawer, full screen on phones.
@@ -640,7 +640,14 @@ const FFBoard = (() => {
     return { tag, props: props || {}, children: children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false) };
   }
 
-  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, h };
+  // Items the detail shows as read-only text: every item the answer form does not show and the reply does not answer.
+  // The list row previews the same items, so the detail never holds less than the row.
+  function readOnlyItems(card, formShown, reply) {
+    if (formShown) return [];
+    return card.items.filter(item => !reply?.answers?.[item.id]);
+  }
+
+  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, readOnlyItems, h };
 })();
 globalThis.FFBoard = FFBoard;
 </script>
@@ -979,6 +986,10 @@ globalThis.FFBoard = FFBoard;
             (() => { const due = B.dueLabel(lang, card.due, Date.now()); return due ? h('span', { class: due.over ? 'over' : '' }, due.text) : null; })(),
             card.ref ? h('span', null, `${T('ref')}: ${card.ref}`) : null),
           card.body ? h('p', { class: 'text' }, card.body) : null,
+          B.readOnlyItems(card, editable && asks, reply).map(item => h('div', { class: 'item' },
+            h('div', { class: 'q text' }, item.question),
+            item.kind === 'choice' && item.options.length ? h('div', { class: 'meta' }, item.options.join(' / ')) : null,
+            item.provisional ? h('div', { class: 'meta' }, `${T('now')}: ${item.kind === 'yesno' ? T(item.provisional) : item.provisional}`) : null)),
           card.status === 'withdrawn' ? h('p', { class: 'notice' }, T('withdrawnNote')) : null,
           reply && !editable ? replyView(card, reply) : null,
           editable && asks ? [
