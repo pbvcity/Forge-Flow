@@ -6,7 +6,7 @@ import { localDate } from './followups.mjs';
 import { planPath, planningFile, tempDir } from './paths.mjs';
 import {
   boardDir, boardLang, boardRoot, cardBytes, cardLimits, cardPreview, chars, clip, flags, listIds, listReplies,
-  makeCard, move, normalizeItem, oneLine, prepare, queueCards, rootConfig, shown, withdrawCard,
+  looksLikeQuestion, makeCard, move, normalizeItem, oneLine, prepare, queueCards, rootConfig, shown, unchangedAnswer, withdrawCard,
 } from './board.mjs';
 
 // Cards made from DECISIONS.md and the plan, and answers written back to the exact lines they came from.
@@ -25,6 +25,7 @@ const words = {
     part: (n, total) => ` (${n}/${total})`,
     confirmed: (date, value) => ` (confirmed on the board ${date}: ${value})`,
     reply: text => `Board reply: ${text}`,
+    question: text => `Board question: ${text}`,
     notYet: note => note ? `not yet (${note})` : 'not yet',
     withNote: (value, note) => `${value} (${note})`,
     rejected: note => note ? `rejected (${note})` : 'rejected',
@@ -39,6 +40,7 @@ const words = {
     part: (n, total) => `（${n}/${total}）`,
     confirmed: (date, value) => `（看板确认 ${date}：${value}）`,
     reply: text => `看板回复：${text}`,
+    question: text => `看板提问：${text}`,
     notYet: note => note ? `还没做（${note}）` : '还没做',
     withNote: (value, note) => `${value}（${note}）`,
     rejected: note => note ? `打回（${note}）` : '打回',
@@ -329,17 +331,21 @@ function insertBelow(doc, index, text) {
 function applyCard(doc, { id, card, reply }, w, date, needs = false) {
   const result = { ticked: [], replied: [], notFound: [], unanswered: [] };
   for (const item of card.items ?? []) {
+    if (unchangedAnswer(reply, item.id)) continue;
     const source = sourceText(item);
     const hasSource = item.anchor || source;
     const answer = reply.answers?.[item.id];
-    if (hasSource && reply.verdict !== 'reject' && !answer) { result.unanswered.push({ id, source }); continue; }
+    const itemQuestion = answer?.ask === true || looksLikeQuestion(answer?.note);
+    const question = itemQuestion || reply.ask === true;
+    if (hasSource && reply.verdict !== 'reject' && !answer && !question) { result.unanswered.push({ id, source }); continue; }
     const { row, reason } = hasSource ? findLine(doc.items, item) : { reason: 'the item has no source line' };
     if (!row) {
       result.notFound.push({ id, source: source ?? item.question, reason, answer, verdict: reply.verdict, note: reply.note });
       continue;
     }
     let tick = null, note = null;
-    if (reply.verdict === 'reject') note = w.rejected(oneLine(answer?.note || reply.note || ''));
+    if (question) note = oneLine(itemQuestion ? answer.note : reply.note);
+    else if (reply.verdict === 'reject') note = w.rejected(oneLine(answer?.note || reply.note || ''));
     else if (agrees(item, answer.value)) { tick = oneLine(answer.value); note = answer.note ? oneLine(answer.note) : null; }
     else if (needs && answer.value === 'no') note = w.notYet(oneLine(answer.note || ''));
     else note = answer.note ? w.withNote(oneLine(answer.value), oneLine(answer.note)) : oneLine(answer.value);
@@ -349,7 +355,7 @@ function applyCard(doc, { id, card, reply }, w, date, needs = false) {
       row.open = false;
       result.ticked.push(row.source);
     }
-    if (note !== null) { insertBelow(doc, index, w.reply(note)); result.replied.push({ source: row.source, text: note }); }
+    if (note !== null) { insertBelow(doc, index, question ? w.question(note) : w.reply(note)); result.replied.push({ source: row.source, text: note }); }
     doc.changed = true;
   }
   return result;

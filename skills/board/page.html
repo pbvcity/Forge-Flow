@@ -1,6 +1,6 @@
 <title>__FF_PROJECT__ board</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="ff-board-version" content="9">
+<meta name="ff-board-version" content="10">
 <style>
 /* Layout: zones are panels side by side across the canvas on wide screens (Blocking first and widest);
    below 720px a tab bar switches between them. Card detail opens as a side drawer, full screen on phones.
@@ -332,6 +332,43 @@ textarea:disabled, input[type="text"]:disabled { border-color: var(--border); ba
 .actions { position: sticky; bottom: 0; margin: 0 calc(var(--space-6) * -1); padding: var(--space-3) var(--space-6); background: var(--sheet); box-shadow: inset 0 var(--hairline) 0 var(--border); }
 @media (max-width: 719.98px) { .actions { margin: 0 calc(var(--space-4) * -1); padding: var(--space-3) var(--space-4); } }
 
+/* Questions and answers: the user's words on the plain surface, an agent's answer on a tinted one with its session's name. */
+.tag.t-warn { --tg: var(--warning); --tb: var(--warning-light); }
+.fold { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
+.fold .new { padding: 0 var(--space-1-5); border-radius: var(--radius-sm); background: var(--warning-light); color: var(--warning); font-size: var(--fs-xs); }
+.thread-wrap { display: grid; gap: var(--space-2); min-width: 0; }
+.thread { display: grid; gap: var(--space-2); min-width: 0; }
+.msg { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); min-width: 0; }
+.msg.you { background: var(--surface); box-shadow: 0 0 0 var(--hairline) var(--border); }
+.msg.agent { background: var(--primary-light); }
+.msg .who { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.msg .who b { color: var(--text-primary); font-weight: var(--fw-semibold); }
+.msg .asked { color: var(--warning); font-weight: var(--fw-medium); }
+.msg .text, .msg .md { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.ask { display: flex; gap: var(--space-2); align-items: center; min-height: 32px; color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-sm); cursor: pointer; }
+.item:has(textarea.grow:placeholder-shown) .ask:not(.on), .sheet-body:has(textarea.card-note:placeholder-shown) > .ask:not(.on) { display: none; }
+.ask input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.detail { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface); color: var(--text-primary); font-size: var(--fs-sm); line-height: var(--lh-sm); min-width: 0; }
+.msg .link-btn { justify-self: start; text-align: left; font-size: var(--fs-sm); }
+.follows { justify-self: start; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
+.later { display: grid; gap: var(--space-2); }
+.opt-text { display: grid; gap: var(--space-0-5); min-width: 0; }
+.hint-line { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-regular); }
+.opt-list { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-5); color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+textarea.grow { min-height: var(--height-md); resize: none; overflow: hidden; field-sizing: content; }
+/* Markdown in card text. */
+.md { display: grid; gap: var(--space-2); min-width: 0; white-space: normal; }
+.md p, .md ul, .md ol { margin: 0; overflow-wrap: anywhere; }
+.md ul, .md ol { padding-left: var(--space-5); display: grid; gap: var(--space-1); }
+.md .md-h { font-weight: var(--fw-semibold); }
+.md strong { font-weight: var(--fw-semibold); }
+.md code { padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--neutral-soft); font-family: var(--font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
+.md a { color: var(--link); overflow-wrap: anywhere; }
+.md-table { overflow-x: auto; max-width: 100%; }
+.md table { border-collapse: collapse; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.md th, .md td { padding: var(--space-1) var(--space-2); border: var(--hairline) solid var(--border); text-align: left; vertical-align: top; }
+.md th { background: var(--neutral-soft); font-weight: var(--fw-semibold); }
+
 .z-blocking { --zc: var(--error); } .z-confirm { --zc: var(--primary); } .z-fyi { --zc: var(--teal); } .z-broadcast { --zc: var(--indigo); } .z-handled { --zc: var(--text-tertiary); }
 @media (forced-colors: active) { .panel, .card, .compose, .item, .opt, .tag, .count { border: 1px solid CanvasText; } .tab[aria-selected="true"]::after { background: Highlight; } }
 </style>
@@ -369,6 +406,10 @@ const FFBoard = (() => {
       viewAll: 'View all ({n})', 'answered.open': 'Open the answered cards', close: 'Close', 'drawer.waiting': 'Waiting', 'drawer.answered': 'Answered',
       'drawer.search': 'Search title or session', 'drawer.none': 'No cards match.',
       'run.none': 'no run', 'run.running': 'running', 'run.paused': 'paused', 'run.stopped': 'stopped', 'run.failed': 'failed', 'run.done': 'done',
+      'status.replied': 'new answer', askItem: 'Answer my question before I decide', askCard: 'My note is a question: answer it first',
+      askNeedsNote: 'Write your question in the note.', you: 'You', thread: 'Questions and answers ({n})', hideThread: 'Hide answers',
+      newAnswer: 'new answer', detail: 'Details', hideDetail: 'Hide details', follows: 'Follows', itemN: 'item {n}',
+      followUps: 'Follow-up cards', understood: 'All clear', decideLater: 'decide after the answer', asked: 'asked first',
     },
     zh: {
       title: '看板', loading: '正在载入看板…', unreachable: '暂时连不上看板数据，内容可能不是最新的。',
@@ -395,6 +436,10 @@ const FFBoard = (() => {
       viewAll: '查看更多（共 {n} 张）', 'answered.open': '打开已回复的卡片', close: '关闭', 'drawer.waiting': '待处理', 'drawer.answered': '已回复',
       'drawer.search': '搜索标题或会话', 'drawer.none': '没有匹配的卡片。',
       'run.none': '没有运行', 'run.running': '运行中', 'run.paused': '已暂停', 'run.stopped': '已停止', 'run.failed': '失败', 'run.done': '已完成',
+      'status.replied': '有新回答', askItem: '先回答我的问题再定', askCard: '备注是个问题，先回答',
+      askNeedsNote: '请在备注里写下你的问题。', you: '你', thread: '问答（{n} 条）', hideThread: '收起问答',
+      newAnswer: '新回答', detail: '详细说明', hideDetail: '收起说明', follows: '接', itemN: '第 {n} 条',
+      followUps: '后续卡', understood: '清楚了', decideLater: '答复后再定', asked: '先回答再定',
     },
   };
 
@@ -412,24 +457,36 @@ const FFBoard = (() => {
       kind: ['choice', 'yesno', 'text', 'ack'].includes(i.kind) ? i.kind : 'text',
       question: text(i.question),
       options: list(i.options),
+      // One short line per option on what choosing it means, matched by position; missing ones are empty.
+      hints: Array.isArray(i.options) ? i.options.map((_, n) => text(Array.isArray(i.hints) ? i.hints[n] : '').slice(0, 300)) : [],
       provisional: text(i.provisional),
+      detail: text(i.detail).slice(0, 4000),
     })) : [];
+    // Answers sessions wrote to the user's questions; only sessions write them, the page only shows them.
+    const thread = Array.isArray(d.thread) ? d.thread.filter(e => e && typeof e === 'object' && text(e.text)).slice(-50).map((e, n) => ({
+      id: text(e.id) || `t${n + 1}`, item: text(e.item) || null, text: text(e.text).slice(0, 4000),
+      card: text(e.card) || null, from: text(e.from), at: text(e.at),
+    })) : [];
+    const follows = d.follows && typeof d.follows === 'object' && text(d.follows.card)
+      ? { card: text(d.follows.card), item: text(d.follows.item) || null } : null;
     return {
       id: text(id || d.id), zone, title: text(d.title) || text(id), body: text(d.body),
       from: text(d.from), to: list(d.to), sessions: list(d.sessions),
       urgency: d.urgency in URGENCY ? d.urgency : zone === 'blocking' ? 'high' : zone === 'confirm' ? 'normal' : 'low',
-      due: text(d.due) || null, ref: text(d.ref), items,
-      status: ['open', 'answered', 'claimed', 'done', 'withdrawn'].includes(d.status) ? d.status : 'open',
+      due: text(d.due) || null, ref: text(d.ref), items, thread, follows,
+      status: ['open', 'answered', 'claimed', 'replied', 'done', 'withdrawn'].includes(d.status) ? d.status : 'open',
       createdAt: text(d.createdAt), changedAt: text(d.changedAt),
     };
   }
 
+  // Open cards and cards with an answer for the user wait on the user.
+  const waits = card => card.status === 'open' || card.status === 'replied';
   const isClosed = card => card.status === 'done' || card.status === 'withdrawn';
   const matches = (card, session) => !session || card.sessions.includes(session) || card.sessions.includes('all') || card.from === session;
   const time = iso => { const n = Date.parse(iso); return Number.isNaN(n) ? null : n; };
 
   function compare(a, b) {
-    const waiting = card => (card.status === 'open' ? 0 : 1);
+    const waiting = card => (waits(card) ? 0 : 1);
     if (waiting(a) !== waiting(b)) return waiting(a) - waiting(b);
     if (URGENCY[a.urgency] !== URGENCY[b.urgency]) return URGENCY[a.urgency] - URGENCY[b.urgency];
     const da = time(a.due), db = time(b.due);
@@ -456,7 +513,7 @@ const FFBoard = (() => {
   // Splits a panel's cards: those waiting for the user (open) first, then answered or claimed ones. Order inside each group is kept.
   function splitByWaiting(cards) {
     const waiting = [], answered = [];
-    for (const card of Array.isArray(cards) ? cards : []) (card.status === 'open' ? waiting : answered).push(card);
+    for (const card of Array.isArray(cards) ? cards : []) (waits(card) ? waiting : answered).push(card);
     return { waiting, answered };
   }
 
@@ -504,7 +561,7 @@ const FFBoard = (() => {
 
   // The tab a narrow screen opens on: the first live zone with an open card, Blocking when none has one.
   function defaultTab(groups) {
-    const open = zone => (Array.isArray(groups?.[zone]) ? groups[zone] : []).some(card => card.status === 'open');
+    const open = zone => (Array.isArray(groups?.[zone]) ? groups[zone] : []).some(waits);
     return ZONES.find(open) || 'blocking';
   }
 
@@ -536,26 +593,146 @@ const FFBoard = (() => {
   }
 
   // Checks a draft against the card; returns { ok, reply?, error? }. Verdicts: accept, reject, ack.
-  function buildReply(card, draft, verdict, nowIso) {
+  // An item marked ask is a question, not a decision: it may have no value, and its note must hold the question.
+  // previous is the reply already on the board; it moves into history when a session has answered since.
+  function buildReply(card, draft, verdict, nowIso, previous) {
     const d = draft || {};
     const note = text(d.note).slice(0, 4000);
     const answers = {};
+    const cardAsk = verdict !== 'reject' && Boolean(d.ask);
+    if (cardAsk && !note.trim()) return { ok: false, error: 'askNeedsNote' };
     if (verdict === 'reject') {
       if (!note.trim()) return { ok: false, error: 'reasonNeeded' };
     } else if (verdict === 'accept') {
       for (const item of card.items) {
-        const raw = d.answers?.[item.id]?.value;
-        const value = acceptedValue(item, raw);
-        if (value == null || (item.kind !== 'text' && value === '')) return { ok: false, error: 'missing' };
-        answers[item.id] = { value, note: text(d.answers?.[item.id]?.note).slice(0, 4000) };
+        const a = d.answers?.[item.id] || {};
+        const ask = Boolean(a.ask);
+        const itemNote = text(a.note).slice(0, 4000);
+        if (ask && !itemNote.trim()) return { ok: false, error: 'askNeedsNote' };
+        const value = acceptedValue(item, a.value);
+        const has = value != null && (item.kind === 'text' || value !== '');
+        // A card-level question leaves every item open, so values are only leanings and may be blank.
+        if (!has && !ask && !cardAsk) return { ok: false, error: 'missing' };
+        answers[item.id] = { ...(has ? { value } : {}), note: itemNote, ...(ask ? { ask: true } : {}) };
       }
     } else if (verdict !== 'ack') return { ok: false, error: 'missing' };
-    return { ok: true, reply: { cardId: card.id, answers, verdict, note, answeredAt: nowIso, changedAt: nowIso } };
+    const reply = { cardId: card.id, answers, verdict, note, ...(cardAsk ? { ask: true } : {}), answeredAt: nowIso, changedAt: nowIso };
+    const history = nextHistory(card, previous);
+    if (history.length) reply.history = history;
+    return { ok: true, reply };
   }
+
+  const replyAt = reply => time(reply?.changedAt || reply?.answeredAt) ?? 0;
+  const roundOf = reply => ({ answers: reply.answers && typeof reply.answers === 'object' ? reply.answers : {}, verdict: text(reply.verdict),
+    note: text(reply.note), ...(reply.ask ? { ask: true } : {}), answeredAt: text(reply.changedAt || reply.answeredAt) });
+
+  // Earlier rounds of the user's own replies. A reply a session has answered since is a finished round and is kept;
+  // a reply changed before any answer replaces itself. At most 10 rounds.
+  function nextHistory(card, previous) {
+    if (!previous || typeof previous !== 'object') return [];
+    const kept = Array.isArray(previous.history) ? previous.history.filter(r => r && typeof r === 'object') : [];
+    const answeredSince = (card.thread || []).some(e => (time(e.at) ?? 0) > replyAt(previous));
+    return (answeredSince ? [...kept, roundOf(previous)] : kept).slice(-10);
+  }
+
+  // The draft a card with a new answer opens with: the last round's values, no notes, no questions ticked.
+  function roundDraft(card, previous) {
+    const answers = {};
+    for (const item of card.items) {
+      const value = acceptedValue(item, previous?.answers?.[item.id]?.value);
+      if (value != null && (item.kind === 'text' || value !== '')) answers[item.id] = { value };
+    }
+    return { note: '', ask: false, answers };
+  }
+
+  // The user's notes (every round) and the sessions' answers for one item, or for the whole card when itemId is null, oldest first.
+  function conversation(card, reply, itemId) {
+    const out = [];
+    const rounds = reply && typeof reply === 'object' ? [...(Array.isArray(reply.history) ? reply.history : []), reply] : [];
+    for (const r of rounds) {
+      if (!r || typeof r !== 'object') continue;
+      const source = itemId == null ? r : r.answers?.[itemId];
+      const note = text(source?.note).trim();
+      if (note) out.push({ by: 'user', text: note, ask: Boolean(source?.ask), at: text(r.changedAt || r.answeredAt) });
+    }
+    for (const e of card.thread || []) if ((e.item || null) === (itemId ?? null)) out.push({ by: 'agent', text: e.text, from: e.from, card: e.card, at: e.at });
+    return out.sort((a, b) => (time(a.at) ?? 0) - (time(b.at) ?? 0));
+  }
+
+  // Whether a session answered this item (or the card) after the user's latest reply, while the card waits for the user to read it.
+  function hasNewAnswer(card, reply, itemId) {
+    if (card.status !== 'replied') return false;
+    const since = replyAt(reply);
+    return (card.thread || []).some(e => (e.item || null) === (itemId ?? null) && (time(e.at) ?? 0) > since);
+  }
+
+  // A small, safe Markdown subset for card text written by sessions: paragraphs with line breaks, **bold**, `code`,
+  // [links](https://…), bullet and numbered lists, simple tables, and # headings shown as bold lines. Everything becomes
+  // element descriptions with text children, so nothing in the text is ever markup; only https links are made, nothing loads.
+  function inline(src) {
+    const out = [];
+    const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?，。；：！？、）])/g;
+    let last = 0, m;
+    while ((m = re.exec(src))) {
+      if (m.index > last) out.push(src.slice(last, m.index));
+      if (m[1] != null) out.push(h('strong', null, m[1]));
+      else if (m[2] != null) out.push(h('code', null, m[2]));
+      else {
+        const href = m[4] ?? m[5];
+        out.push(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, m[3] ?? m[5]));
+      }
+      last = re.lastIndex;
+    }
+    if (last < src.length) out.push(src.slice(last));
+    return out;
+  }
+  const withBreaks = lines => lines.flatMap((line, n) => (n ? [h('br', null), ...inline(line)] : inline(line)));
+  const cells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+  const isRule = line => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
+  function markdown(source) {
+    const lines = text(source).replace(/\r\n?/g, '\n').split('\n');
+    const blocks = [];
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      if (line.includes('|') && i + 1 < lines.length && isRule(lines[i + 1])) {
+        const head = cells(line), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
+        blocks.push(h('div', { class: 'md-table' }, h('table', null,
+          h('thead', null, h('tr', null, head.map(cell => h('th', null, inline(cell))))),
+          h('tbody', null, rows.map(row => h('tr', null, head.map((_, n) => h('td', null, inline(row[n] ?? '')))))))));
+        continue;
+      }
+      const bullet = /^\s*[-*+]\s+(.*)$/, numbered = /^\s*\d+[.)]\s+(.*)$/;
+      const kind = bullet.test(line) ? bullet : numbered.test(line) ? numbered : null;
+      if (kind) {
+        const items = [];
+        while (i < lines.length && kind.test(lines[i])) items.push(h('li', null, inline(kind.exec(lines[i++])[1])));
+        blocks.push(h(kind === bullet ? 'ul' : 'ol', null, items));
+        continue;
+      }
+      const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
+      if (heading) { blocks.push(h('p', { class: 'md-h' }, inline(heading[1]))); i++; continue; }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !bullet.test(lines[i]) && !numbered.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i])
+        && !(lines[i].includes('|') && i + 1 < lines.length && isRule(lines[i + 1]))) para.push(lines[i++]);
+      blocks.push(h('p', null, withBreaks(para)));
+    }
+    return h('div', { class: 'md' }, blocks);
+  }
+  // The same text as one plain line for list previews: Markdown marks and table rules dropped.
+  function plain(source) {
+    return text(source).split(/\r?\n/).filter(line => !isRule(line)).map(line => line.trim().replace(/^\|(.*)\|$/, '$1')).join(' ')
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
+      .replace(/^\s*#{1,6}\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/(^|\s)[-*+]\s+/g, '$1').replace(/\s+/g, ' ').trim();
+  }
+
+  const followUps = (cards, id) => (Array.isArray(cards) ? cards : []).filter(card => card.follows?.card === id);
 
   // Fills a draft with each item's provisional value where the card allows it.
   function provisionalDraft(card, draft) {
-    const next = { note: draft?.note || '', answers: { ...(draft?.answers || {}) } };
+    const next = { ...(draft || {}), note: draft?.note || '', answers: { ...(draft?.answers || {}) } };
     for (const item of card.items) {
       const value = acceptedValue(item, item.provisional);
       if (value != null && value !== '') next.answers[item.id] = { ...(next.answers[item.id] || {}), value };
@@ -647,7 +824,7 @@ const FFBoard = (() => {
     return card.items.filter(item => !reply?.answers?.[item.id]);
   }
 
-  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, readOnlyItems, h };
+  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, readOnlyItems, waits, nextHistory, roundDraft, conversation, hasNewAnswer, followUps, markdown, plain, h };
 })();
 globalThis.FFBoard = FFBoard;
 </script>
@@ -671,6 +848,7 @@ globalThis.FFBoard = FFBoard;
     db: null, cards: new Map(), replies: new Map(), sessions: [], loaded: { cards: false, replies: false, sessions: false },
     notice: 'loading', filter: '', openId: null, drafts: {}, editing: new Set(), error: '', readOnly: false,
     drawer: null, compose: { text: '', to: [] }, composeNote: '', busy: false, project: '', tab: null, focus: null, progress: null, nextOpen: false,
+    toggled: new Map(),
   };
   // Below this width the zones become tabs; the stylesheet uses the same breakpoint.
   const narrowQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 719.98px)') : null;
@@ -703,6 +881,7 @@ globalThis.FFBoard = FFBoard;
     const scroll = state.openId ? document.querySelector('.sheet-panel:not(.drawer-panel)')?.scrollTop ?? 0 : null;
     const listTop = state.drawer ? document.getElementById('drawer-scroll')?.scrollTop ?? state.drawer.scrollTop : 0;
     root.replaceChildren(mount(view()));
+    root.querySelectorAll('textarea.grow').forEach(grow);
     const sheetOpen = Boolean(state.openId && state.cards.has(state.openId));
     document.documentElement.style.overflow = sheetOpen || state.drawer ? 'hidden' : '';
     if (scroll) { const panel = document.querySelector('.sheet-panel:not(.drawer-panel)'); if (panel) panel.scrollTop = scroll; }
@@ -721,6 +900,9 @@ globalThis.FFBoard = FFBoard;
     // Pin the tab the card was opened from, so answering it does not move the phone view to another zone.
     const card = state.cards.get(id);
     if (card && !state.tab) state.tab = card.status === 'done' || card.status === 'withdrawn' ? 'handled' : card.zone;
+    // A card with a new answer opens on a fresh round, never on the draft of the round just sent.
+    const round = card?.thread.at(-1)?.at || '';
+    if (card?.status === 'replied' && state.drafts[id]?.round !== round) state.drafts[id] = { ...B.roundDraft(card, state.replies.get(id)), round };
     state.openId = id; state.error = ''; state.focus = 'sheet-back'; render();
   }
   function closeCard() {
@@ -729,15 +911,15 @@ globalThis.FFBoard = FFBoard;
     const id = state.openId; state.openId = null; state.error = ''; state.focus = id ? `${state.drawer ? 'drow' : 'row'}-${id}` : null; render(); }
 
   function statusTag(card) {
-    const tone = card.status === 'open' ? (card.zone === 'blocking' ? 'error' : 'info') : card.status === 'answered' || card.status === 'claimed' ? 'success' : '';
+    const tone = card.status === 'open' ? (card.zone === 'blocking' ? 'error' : 'info') : card.status === 'replied' ? 'warn' : card.status === 'answered' || card.status === 'claimed' ? 'success' : '';
     return h('span', { class: `tag${tone ? ` t-${tone}` : ''}` }, T(`status.${card.status}`));
   }
 
   function cardRow(card, showZone, rowPrefix = 'row', index = null) {
     const due = B.dueLabel(lang, card.due, Date.now());
     const reply = state.replies.get(card.id);
-    const preview = card.body || card.items.map(i => i.question).join(' · ');
-    return h('button', { class: `card z-${card.zone}${card.status === 'open' ? '' : ' quiet'}`, id: `${rowPrefix}-${card.id}`, 'data-i': index, type: 'button', on: { click: () => openCard(card.id) } },
+    const preview = B.plain(card.body) || card.items.map(i => i.question).join(' · ');
+    return h('button', { class: `card z-${card.zone}${B.waits(card) ? '' : ' quiet'}`, id: `${rowPrefix}-${card.id}`, 'data-i': index, type: 'button', on: { click: () => openCard(card.id) } },
       h('span', { class: 'card-top' },
         h('span', { class: 'title' }, card.title),
         card.status === 'open' ? null : statusTag(card)),
@@ -745,12 +927,13 @@ globalThis.FFBoard = FFBoard;
       h('span', { class: 'meta' },
         showZone ? h('span', { class: 'zone-name' }, T(card.zone)) : null,
         card.from ? h('span', null, B.senderLabel(lang, card.from)) : null,
+        followsLabel(card) ? h('span', null, followsLabel(card)) : null,
         card.items.length ? h('span', null, `${card.items.length} ${T(card.items.length === 1 ? 'item' : 'items')}`) : null,
         due ? h('span', { class: due.over && card.status === 'open' ? 'over' : '' }, due.text) : null,
         reply && card.status === 'answered' ? h('span', null, T('waiting')) : null));
   }
 
-  const isHot = (zone, items) => zone === 'blocking' && items.some(c => c.status === 'open');
+  const isHot = (zone, items) => zone === 'blocking' && items.some(B.waits);
 
   // A panel shows its first few cards; the rest, and the answered group, open in the side list.
   const viewAllButton = (zone, tab, n) => h('button', { class: 'more', id: `viewall-${zone}`, type: 'button', 'aria-haspopup': 'dialog',
@@ -946,7 +1129,52 @@ globalThis.FFBoard = FFBoard;
         state.composeNote ? h('span', { class: 'note', role: 'status' }, state.composeNote) : null));
   }
 
-  function itemView(card, item, draft, locked) {
+  // A fold the viewer opens and closes; its state lasts for this page load. fallback is the state before any click.
+  const isOpen = (key, fallback) => (state.toggled.has(key) ? state.toggled.get(key) : fallback);
+  const flip = (key, fallback, focus) => { state.toggled.set(key, !isOpen(key, fallback)); state.focus = focus; render(); };
+
+  // "Follows: <original title> · item n" on a follow-up card, or '' when it follows nothing on this board.
+  function followsLabel(card) {
+    if (!card.follows) return '';
+    const original = state.cards.get(card.follows.card);
+    if (!original) return '';
+    const n = original.items.findIndex(item => item.id === card.follows.item);
+    return `${T('follows')} ${original.title}${n >= 0 ? ` · ${T('itemN').replace('{n}', String(n + 1))}` : ''}`;
+  }
+
+  function detailView(card, item) {
+    if (!item.detail) return null;
+    const key = `d-${card.id}-${item.id}`, open = isOpen(key, false);
+    return [
+      h('button', { class: 'link-btn fold', id: key, type: 'button', 'aria-expanded': String(open), 'aria-controls': `${key}-text`, on: { click: () => flip(key, false, key) } },
+        open ? T('hideDetail') : T('detail')),
+      open ? h('div', { class: 'detail', id: `${key}-text` }, B.markdown(item.detail)) : null];
+  }
+
+  // The user's notes and the sessions' answers for one item (or the card), folded to one line unless an answer is new.
+  // Each line says who wrote it: the user's own words, or an agent's answer with the session's name.
+  function threadView(card, reply, itemId) {
+    const entries = B.conversation(card, reply, itemId);
+    if (!entries.some(entry => entry.by === 'agent')) return null;
+    const fresh = B.hasNewAnswer(card, reply, itemId);
+    const key = `t-${card.id}-${itemId ?? 'card'}`, open = isOpen(key, fresh);
+    return h('div', { class: 'thread-wrap' },
+      h('button', { class: 'link-btn fold', id: key, type: 'button', 'aria-expanded': String(open), 'aria-controls': `${key}-list`, on: { click: () => flip(key, fresh, key) } },
+        open ? T('hideThread') : T('thread').replace('{n}', String(entries.length)),
+        fresh && !open ? h('span', { class: 'new' }, T('newAnswer')) : null),
+      open ? h('div', { class: 'thread', id: `${key}-list` }, entries.map(entry => {
+        const linked = entry.card ? state.cards.get(entry.card) : null;
+        return h('div', { class: `msg ${entry.by === 'agent' ? 'agent' : 'you'}` },
+          h('div', { class: 'who' },
+            h('b', null, entry.by === 'agent' ? `agent${entry.from ? ` · ${entry.from}` : ''}` : T('you')),
+            entry.at ? h('span', null, B.shortTime(entry.at)) : null,
+            entry.ask ? h('span', { class: 'asked' }, T('asked')) : null),
+          entry.by === 'agent' ? B.markdown(entry.text) : h('p', { class: 'text' }, entry.text),
+          linked ? h('button', { class: 'link-btn', type: 'button', on: { click: () => openCard(linked.id) } }, `→ ${linked.title}`) : null);
+      })) : null);
+  }
+
+  function itemView(card, item, draft, locked, reply) {
     const answer = draft.answers[item.id] || {};
     const set = patch => { draft.answers[item.id] = { ...answer, ...patch }; };
     const fieldId = `f-${card.id}-${item.id}`;
@@ -959,19 +1187,39 @@ globalThis.FFBoard = FFBoard;
         h('label', { class: 'opt', for: `${fieldId}-${n}` },
           h('input', { type: item.kind === 'ack' ? 'checkbox' : 'radio', id: `${fieldId}-${n}`, name: fieldId, checked: answer.value === value, disabled: locked,
             on: { change: e => { set({ value: e.target.checked ? value : '' }); render(); } } }),
-          h('span', null, label, item.provisional === value ? h('span', { class: 'now' }, T('now')) : null))));
+          h('span', { class: 'opt-text' }, h('span', null, label, item.provisional === value ? h('span', { class: 'now' }, T('now')) : null),
+            item.kind === 'choice' && item.hints[n] ? h('span', { class: 'hint-line' }, item.hints[n]) : null))));
     }
     return h('div', { class: 'item' },
       h('div', { class: 'q', id: `${fieldId}-q` }, item.question),
+      detailView(card, item),
+      threadView(card, reply, item.id),
       control,
-      locked ? null : h('input', { type: 'text', id: `${fieldId}-note`, 'aria-label': `${item.question} · ${T('note')}`, placeholder: T('note'), value: answer.note || '', on: { input: e => set({ note: e.target.value }) } }));
+      locked ? null : h('textarea', { class: 'grow', rows: '1', id: `${fieldId}-note`, 'aria-label': `${item.question} · ${T('note')}`, placeholder: T('note'), value: answer.note || '', on: { input: e => { grow(e.target); set({ note: e.target.value }); } } }),
+      locked ? null : askBox(`${fieldId}-ask`, T('askItem'), Boolean(answer.ask), checked => { draft.answers[item.id] = { ...(draft.answers[item.id] || {}), ask: checked }; }));
+  }
+
+  // Notes grow with their text; browsers with field-sizing do it in CSS already.
+  const grow = el => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; };
+
+  // Shown while the note beside it has text (the stylesheet checks the field live), or once ticked.
+  function askBox(id, label, checked, onChange) {
+    return h('label', { class: `ask${checked ? ' on' : ''}`, for: id },
+      h('input', { type: 'checkbox', id, checked, on: { change: e => { onChange(e.target.checked); state.focus = id; render(); } } }),
+      h('span', null, label));
   }
 
   function sheetView(card) {
     const reply = state.replies.get(card.id);
-    const editable = !state.readOnly && state.db && (card.status === 'open' || (card.status === 'answered' && state.editing.has(card.id)));
+    const editable = !state.readOnly && state.db && (B.waits(card) || (card.status === 'answered' && state.editing.has(card.id)));
     const draft = draftOf(card.id);
     const asks = card.zone === 'blocking' || card.zone === 'confirm';
+    const original = card.follows ? state.cards.get(card.follows.card) : null;
+    const later = B.followUps(cards(), card.id);
+    const cardNote = () => [
+      h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
+      h('textarea', { id: `card-note-${card.id}`, class: 'card-note', placeholder: ' ', value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
+      askBox(`card-ask-${card.id}`, T('askCard'), Boolean(draft.ask), checked => { draft.ask = checked; })];
     return h('div', { class: `sheet z-${card.zone}` },
       h('div', { class: 'scrim', 'aria-hidden': 'true', on: { click: closeCard } }),
       h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
@@ -979,43 +1227,48 @@ globalThis.FFBoard = FFBoard;
           h('button', { class: 'btn ghost', id: 'sheet-back', type: 'button', on: { click: closeCard } }, `← ${T('back')}`),
           h('span', { class: 'zone-tag' }, T(card.zone))),
         h('div', { class: 'sheet-body' },
+          original ? h('button', { class: 'link-btn follows', id: 'follows-link', type: 'button', on: { click: () => openCard(original.id) } }, followsLabel(card)) : null,
           h('h1', { id: 'sheet-title' }, card.title),
           h('div', { class: 'meta' },
             statusTag(card),
             card.from ? h('span', null, B.senderLabel(lang, card.from)) : null,
             (() => { const due = B.dueLabel(lang, card.due, Date.now()); return due ? h('span', { class: due.over ? 'over' : '' }, due.text) : null; })(),
             card.ref ? h('span', null, `${T('ref')}: ${card.ref}`) : null),
-          card.body ? h('p', { class: 'text' }, card.body) : null,
+          card.body ? h('div', { class: 'text' }, B.markdown(card.body)) : null,
+          threadView(card, reply, null),
           B.readOnlyItems(card, editable && asks, reply).map(item => h('div', { class: 'item' },
             h('div', { class: 'q text' }, item.question),
-            item.kind === 'choice' && item.options.length ? h('div', { class: 'meta' }, item.options.join(' / ')) : null,
-            item.provisional ? h('div', { class: 'meta' }, `${T('now')}: ${item.kind === 'yesno' ? T(item.provisional) : item.provisional}`) : null)),
+            item.kind === 'choice' && item.options.length ? h('ul', { class: 'opt-list' }, item.options.map((o, n) => h('li', null, o, item.hints[n] ? h('span', { class: 'hint-line' }, item.hints[n]) : null))) : null,
+            item.provisional ? h('div', { class: 'meta' }, `${T('now')}: ${item.kind === 'yesno' ? T(item.provisional) : item.provisional}`) : null,
+            detailView(card, item),
+            threadView(card, reply, item.id))),
           card.status === 'withdrawn' ? h('p', { class: 'notice' }, T('withdrawnNote')) : null,
           reply && !editable ? replyView(card, reply) : null,
+          later.length ? h('div', { class: 'later' }, h('div', { class: 'label' }, T('followUps')),
+            later.map(next => h('button', { class: 'card', type: 'button', on: { click: () => openCard(next.id) } },
+              h('span', { class: 'card-top' }, h('span', { class: 'title' }, next.title), statusTag(next))))) : null,
           editable && asks ? [
             card.items.some(i => i.provisional) ? h('div', { class: 'row' }, h('button', { class: 'btn secondary', id: 'use-provisional', type: 'button', on: { click: () => { state.drafts[card.id] = B.provisionalDraft(card, draft); render(); } } }, T('useProvisional'))) : null,
-            card.items.map(item => itemView(card, item, draft, false)),
-            h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
-            h('textarea', { id: `card-note-${card.id}`, value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
+            card.items.map(item => itemView(card, item, draft, false, reply)),
+            cardNote(),
             state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
             h('div', { class: 'row actions' },
               h('button', { class: 'btn primary', id: 'answer-send', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'accept') } }, T('send')),
               h('button', { class: 'btn secondary', id: 'answer-reject', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'reject') } }, T('sendBack')))] : null,
           editable && !asks ? [
-            h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
-            h('textarea', { id: `card-note-${card.id}`, value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
+            cardNote(),
             state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
-            h('div', { class: 'row actions' }, h('button', { class: 'btn primary', id: 'answer-read', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'ack') } }, T('read')))] : null,
+            h('div', { class: 'row actions' }, h('button', { class: 'btn primary', id: 'answer-read', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'ack') } }, T(card.status === 'replied' ? 'understood' : 'read')))] : null,
           !editable && reply && card.status === 'answered' && !state.readOnly && state.db ? h('div', { class: 'row' },
-            h('button', { class: 'btn secondary', id: 'answer-change', type: 'button', on: { click: () => { state.editing.add(card.id); state.drafts[card.id] = { note: reply.note || '', answers: structuredClone(reply.answers || {}) }; render(); } } }, T('change'))) : null)));
+            h('button', { class: 'btn secondary', id: 'answer-change', type: 'button', on: { click: () => { state.editing.add(card.id); state.drafts[card.id] = { note: reply.note || '', ask: Boolean(reply.ask), answers: structuredClone(reply.answers || {}) }; render(); } } }, T('change'))) : null)));
   }
 
   function replyView(card, reply) {
     const lines = card.items.map(item => {
       const a = reply.answers?.[item.id];
       if (!a) return null;
-      const label = item.kind === 'yesno' ? T(a.value) : item.kind === 'ack' ? T('ack') : a.value;
-      return h('div', { class: 'answer' }, `${item.question}: ${label}${a.note ? ` (${a.note})` : ''}`);
+      const label = a.value == null || a.value === '' ? (a.ask ? T('decideLater') : '') : item.kind === 'yesno' ? T(a.value) : item.kind === 'ack' ? T('ack') : a.value;
+      return h('div', { class: 'answer' }, `${item.question}: ${label}${a.note ? ` (${a.note})` : ''}${a.ask && label !== T('decideLater') ? ` · ${T('asked')}` : ''}`);
     });
     const verdict = reply.verdict === 'reject' ? T('sendBack') : reply.verdict === 'ack' ? T('read') : T('send');
     return h('div', { class: 'item reply' }, h('div', { class: 'q' }, `${T('yourAnswer')} · ${verdict}`), lines, reply.note ? h('p', { class: 'text' }, reply.note) : null);
@@ -1061,8 +1314,8 @@ globalThis.FFBoard = FFBoard;
 
   function boardView(all, groups, covered) {
     const names = B.sessionNames(all, state.sessions);
-    const blockingOpen = groups.blocking.filter(c => c.status === 'open').length;
-    const waiting = blockingOpen + groups.confirm.filter(c => c.status === 'open').length;
+    const blockingOpen = groups.blocking.filter(B.waits).length;
+    const waiting = blockingOpen + groups.confirm.filter(B.waits).length;
     const notice = state.notice === 'loading' ? T('loading') : state.notice === 'unreachable' ? T('unreachable') : state.notice === 'unavailable' ? T('unavailable') : '';
     const narrow = isNarrow();
     const tab = B.PANELS.includes(state.tab) ? state.tab : B.defaultTab(groups);
@@ -1100,13 +1353,14 @@ globalThis.FFBoard = FFBoard;
 
   async function answer(card, verdict) {
     if (state.busy) return;
-    const built = B.buildReply(card, state.drafts[card.id], verdict, new Date().toISOString());
+    const built = B.buildReply(card, state.drafts[card.id], verdict, new Date().toISOString(), state.replies.get(card.id));
     if (!built.ok) { state.error = built.error; render(); return; }
     state.busy = true; state.error = ''; render();
     try {
       await state.db.collection('replies').doc(card.id).set(built.reply);
       await state.db.collection('cards').doc(card.id).update({ status: 'answered', changedAt: built.reply.changedAt });
       state.editing.delete(card.id);
+      delete state.drafts[card.id];
     } catch (error) { failed(error); }
     state.busy = false; render();
   }

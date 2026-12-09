@@ -16,7 +16,8 @@ export const verdicts = ['accept', 'reject', 'ack'];
 const urgencies = ['high', 'normal', 'low'];
 const defaultUrgency = { blocking: 'high', confirm: 'normal', fyi: 'low', broadcast: 'low' };
 const fixedValues = { yesno: ['yes', 'no'], ack: ['ok'] };
-const MAX_TITLE = 120, MAX_TEXT = 4000;
+const MAX_TITLE = 120, MAX_TEXT = 4000, MAX_DETAIL_BYTES = 2 * 1024, MAX_CARD_BYTES = 16 * 1024;
+const MAX_HINT = 120, MAX_ANSWER = 2000, MAX_THREAD = 30;
 export const cardLimits = { question: 80, longQuestion: 200, items: 8, longItems: 12, cardBytes: 4 * 1024, queueBytes: 20 * 1024 };
 const cardId = /^c-\d{8}T\d{6}Z-[0-9a-f]{4}$/;
 const boardExcludes = ['**/.ff/board/'];
@@ -28,6 +29,13 @@ const gitLine = (cwd, args) => {
 export const chars = text => Array.from(String(text ?? ''));
 export const clip = (text, max) => { const list = chars(text); return list.length > max ? list.slice(0, max).join('') : list.join(''); };
 const iso = value => { const time = Date.parse(value); return Number.isFinite(time) ? new Date(time).toISOString() : null; };
+export function looksLikeQuestion(text) {
+  const note = String(text ?? '').trim();
+  return /[?？]|讨论|聊一下|商量|对一下|当面/.test(note)
+    || (/^(是不是|会不会|能不能|要不要|为什么|怎么|是否|有没有|多少|什么|哪)/.test(note) && !/^(怎么|多少|什么|哪个?|哪儿|哪里)都/.test(note))
+    || /[吗呢][\p{P}\s]*$/u.test(note)
+    || /^(why|how|what|which|when|where|should|could|would|is\s+it|are\s+we|does\s+(?:we|you|it|this|that|the)|do\s+(?:we|you)|can\s+(?:we|you|it|this|that))\b/i.test(note);
+}
 
 // Lane worktrees share one queue: everything lives under the main worktree, found through the common git dir.
 function rootOf(cwd) {
@@ -48,6 +56,9 @@ const langOf = value => value === 'zh' ? 'zh' : 'en';
 export function boardInfo(cwd = process.cwd()) {
   const value = jsonFile(boardFile(cwd));
   return value && typeof value.url === 'string' && value.url ? { url: value.url, pageVersion: value.pageVersion ?? null, lang: langOf(value.lang) } : null;
+}
+function noteAnswerUpgrade(info) {
+  if (info?.pageVersion != null && info.pageVersion < 10) console.error('Upgrade the board page with /ff:board before the user can see answers.');
 }
 // The language of text the commands write onto cards; English without a board.
 export function boardLang(cwd = process.cwd()) {
@@ -113,6 +124,7 @@ function transcriptTitle(home, sessionId) {
         if (title !== undefined) autoTitle = title.trim();
       }
     }
+    // Derive a short session name from transcript metadata.
     return clip([customTitle, autoTitle].find(title => title && !/^[`"']*\//.test(title)), 60) || null;
   } catch {
     return null;
@@ -172,12 +184,14 @@ function newCardId(root, now) {
   }
 }
 
-// "<kind>|<question>|<opt1;opt2>|<provisional>"; trailing parts may be left off.
+// "<kind>|<question>|<opt1;opt2>|<provisional>|<detail>"; trailing parts may be left off.
 export function parseItem(spec) {
   const parts = String(spec).split('|');
-  if (parts.length > 4) throw new Error(`--item has more than four "|" parts: ${spec}. Use --json for questions that contain "|".`);
-  const [kind = '', question = '', options = '', provisional = ''] = parts.map(part => part.trim());
-  return { kind, question, options: options.split(';').map(option => option.trim()).filter(Boolean), provisional: provisional || null };
+  if (parts.length > 5) throw new Error(`--item has more than five "|" parts: ${spec}. Use --json for text that contains "|".`);
+  const [kind = '', question = '', options = '', provisional = ''] = parts.slice(0, 4).map(part => part.trim());
+  const detail = parts[4];
+  return { kind, question, options: options.split(';').map(option => option.trim()).filter(Boolean), provisional: provisional || null,
+    ...(detail ? { detail } : {}) };
 }
 
 export function normalizeItem(item, id = 'i1', notes) {
@@ -186,7 +200,13 @@ export function normalizeItem(item, id = 'i1', notes) {
   const question = String(item.question ?? '').trim();
   if (!question) throw new Error(`${where}: question is empty`);
   if (item.options != null && !Array.isArray(item.options)) throw new Error(`${where}: options must be a list`);
-  const options = [...new Set((item.options ?? []).map(option => String(option).trim()).filter(Boolean))];
+  const choices = new Map();
+  const inputHints = Array.isArray(item.hints) ? item.hints : [];
+  for (const [index, option] of (item.options ?? []).entries()) {
+    const label = String(option?.label ?? option).trim();
+    if (label && !choices.has(label)) choices.set(label, String(inputHints[index] ?? option?.hint ?? ''));
+  }
+  const options = [...choices.keys()], hints = [...choices.values()];
   if (item.kind === 'choice' && !options.length) throw new Error(`${where}: a choice item needs options, as "choice|<question>|<a;b>"`);
   // Options on another kind would show the user one set of answers and accept another; its own fixed values are harmless.
   if (item.kind !== 'choice' && options.length && options.join('\n') !== (fixedValues[item.kind] ?? []).join('\n')) throw new Error(`${where}: only choice items take options; ${item.kind} answers are ${item.kind === 'text' ? 'free text' : fixedValues[item.kind].join(' or ')}`);
@@ -201,6 +221,8 @@ export function normalizeItem(item, id = 'i1', notes) {
   const source = item.source == null || item.source === '' ? null : String(item.source);
   const { anchor, text, allowLong } = item;
   return { id, kind: item.kind, question, options: item.kind === 'choice' ? options : [], provisional,
+    ...(item.detail == null ? {} : { detail: String(item.detail) }),
+    ...(item.kind === 'choice' && hints.some(Boolean) ? { hints } : {}),
     ...(source === null ? {} : { source }), ...(anchor === undefined ? {} : { anchor }), ...(text === undefined ? {} : { text }),
     ...(allowLong === true ? { allowLong } : {}) };
 }
@@ -219,13 +241,17 @@ function normalizeItems(items, notes) {
   }).filter(Boolean);
 }
 
-export function makeCard(cwd, fields, { root = boardRoot(cwd), now = Date.now(), id = 'c-00000000T000000Z-0000', notes = [] } = {}) {
+export function makeCard(cwd, fields, { root = boardRoot(cwd), now = Date.now(), id = 'c-00000000T000000Z-0000', notes = [], runCard = false } = {}) {
   const zone = fields.zone;
   if (!zones.includes(zone)) throw new Error(`zone must be one of ${zones.join(', ')}, not "${zone ?? ''}"`);
-  const title = String(fields.title ?? '').replace(/\s+/g, ' ').trim();
+  let title = String(fields.title ?? '').replace(/\s+/g, ' ').trim();
   if (!title) throw new Error('title is empty');
   const body = String(fields.body ?? '');
-  if (chars(title).length > MAX_TITLE) notes.push(`Title cut to ${MAX_TITLE} characters.`);
+  if (runCard && chars(title).length > MAX_TITLE) {
+    // Run titles are generated summaries.
+    title = clip(title, MAX_TITLE);
+    notes.push(`Title cut to ${MAX_TITLE} characters.`);
+  }
   const urgency = fields.urgency ?? defaultUrgency[zone];
   if (!urgencies.includes(urgency)) throw new Error(`urgency must be one of ${urgencies.join(', ')}, not "${urgency}"`);
   let due = null;
@@ -239,7 +265,7 @@ export function makeCard(cwd, fields, { root = boardRoot(cwd), now = Date.now(),
   if (!to.length) to.push(zone === 'broadcast' ? 'all' : from);
   const stamp = new Date(now).toISOString();
   return {
-    id, zone, title: clip(title, MAX_TITLE), body, from, to: [...new Set(to)],
+    id, zone, title, body, from, to: [...new Set(to)],
     sessions: [...new Set([from, ...to])], machine: hostname(), project: basename(root), urgency, due,
     ref: fields.ref == null || fields.ref === '' ? null : String(fields.ref), items, status: 'open', createdAt: stamp, changedAt: stamp,
   };
@@ -250,52 +276,88 @@ function boardCardData({ file, items, ...card }) {
   return { ...card, items: items?.map(({ anchor, text, source, allowLong, triage, ...item }) => item) };
 }
 
-export const cardBytes = card => Buffer.byteLength(JSON.stringify(boardCardData(card)));
+export function cardBytes(card, includeDetails = true) {
+  const data = boardCardData(card);
+  if (!includeDetails) for (const item of data.items ?? []) delete item.detail;
+  return Buffer.byteLength(JSON.stringify(data));
+}
 
 export function cardPreview(card) {
-  const fields = [`[${card.zone}] ${card.title} (${cardBytes(card)} bytes)`, card.body];
+  const fields = [`[${card.zone}] ${card.title} (${cardBytes(card)} bytes with details, ${cardBytes(card, false)} bytes without details)`, card.body];
   for (const item of card.items ?? []) {
     fields.push(`- ${item.question}`);
     const options = item.kind === 'choice' ? item.options : fixedValues[item.kind];
-    if (options?.length) fields.push(`  Options: ${options.join('; ')}`);
+    if (options?.length) {
+      const labels = options.map((option, index) => item.hints?.[index] ? `${option} (${item.hints[index]})` : option);
+      fields.push(`  Options: ${labels.join('; ')}`);
+    }
     if (item.provisional != null) fields.push(`  Provisional: ${item.provisional}`);
+    if (item.detail) {
+      const lines = item.detail.split(/\r\n?|\n/);
+      fields.push(`  Detail: ${lines.slice(0, 3).join('\n          ')}`);
+      if (lines.length > 3) fields.push(`          … (+${lines.length - 3} lines)`);
+    }
   }
   return fields.filter(Boolean).join('\n');
 }
 
-function withinCardLimits(card, bytes, queuedBytes, allowLong, notes) {
+function withinCardLimits(card, bytes, queuedBytes, allowLong, notes, runCard) {
   const name = `${card.id} "${card.title}"`;
-  const held = [];
+  const held = [], long = [];
   const acknowledged = allowLong || card.items.some(item => item.allowLong);
+  if (!runCard) {
+    for (const [field, limit] of [['title', MAX_TITLE], ['body', MAX_TEXT]]) {
+      const length = chars(card[field]).length;
+      if (length > limit) held.push(`${field} is ${length} characters (limit ${limit})`);
+    }
+    if (bytes > MAX_CARD_BYTES) held.push(`card JSON is ${bytes} bytes (limit ${MAX_CARD_BYTES})`);
+  }
   for (const item of card.items) {
     const length = chars(item.question).length;
-    const detail = `item ${item.id}: question is ${length} characters`;
-    if (length > cardLimits.longQuestion && !allowLong && !item.allowLong) held.push(detail);
-    if (length > cardLimits.question) notes.push(`Warning: ${name}, ${detail} (target ${cardLimits.question}).`);
+    const question = `item ${item.id}: question is ${length} characters`;
+    if (length > cardLimits.longQuestion && !allowLong && !item.allowLong) long.push(`${question} (limit ${cardLimits.longQuestion})`);
+    if (length > cardLimits.question) notes.push(`Warning: ${name}, ${question} (target ${cardLimits.question}).`);
+    if (runCard) continue;
+    const detailBytes = Buffer.byteLength(item.detail ?? '');
+    if (detailBytes > MAX_DETAIL_BYTES) held.push(`item ${item.id}: detail is ${detailBytes} bytes (limit ${MAX_DETAIL_BYTES})`);
+    for (const [index, hint] of (item.hints ?? []).entries()) {
+      const hintLength = chars(hint).length;
+      if (hintLength > MAX_HINT) held.push(`item ${item.id}: option ${index + 1} hint is ${hintLength} characters (limit ${MAX_HINT})`);
+    }
   }
   if (card.items.length > cardLimits.items) notes.push(`Warning: ${name} has ${card.items.length} items (target ${cardLimits.items}).`);
-  if (bytes > cardLimits.cardBytes) notes.push(`Warning: ${name} is ${bytes} bytes (target ${cardLimits.cardBytes}).`);
-  if (card.items.length > cardLimits.longItems && !acknowledged) held.push(`${card.items.length} items exceeds ${cardLimits.longItems}`);
+  const warningBytes = runCard ? bytes : cardBytes(card, false);
+  if (warningBytes > cardLimits.cardBytes) notes.push(`Warning: ${name} is ${warningBytes} bytes (target ${cardLimits.cardBytes}).`);
+  if (card.items.length > cardLimits.longItems && !acknowledged) long.push(`${card.items.length} items exceeds ${cardLimits.longItems}`);
   if (queuedBytes + bytes > cardLimits.queueBytes) {
     notes.push(`Warning: ${name}, this queue operation would reach ${queuedBytes + bytes} bytes (target ${cardLimits.queueBytes}).`);
   }
-  if (held.length) notes.push(`Held ${name}: ${held.join('; ')}. Shorten or split the card, or retry with --allow-long (allowLong: true on the relevant draft item also works).`);
-  return held.length === 0;
+  if (!held.length && !long.length) return true;
+  const next = held.length ? 'Shorten or split the card.' : 'Shorten or split the card, or retry with --allow-long (allowLong: true on the relevant draft item also works).';
+  notes.push(`Held ${name}: ${[...held, ...long].join('; ')}. ${next}`);
+  return false;
 }
 
-export async function queueCards(cwd, fieldsList, { now = Date.now(), allowLong = false, notes = [] } = {}) {
+export async function queueCards(cwd, fieldsList, { now = Date.now(), allowLong = false, notes = [], runCard = false } = {}) {
   if (!fieldsList.length) return [];
   const root = boardRoot(cwd), cards = [];
   let queuedBytes = 0;
   for (const fields of fieldsList) {
     const session = sessionInfo(cwd, fields.session ?? fields.from);
-    const card = makeCard(cwd, { ...fields, session: session.name }, { root, now, id: newCardId(root, now), notes });
+    const card = makeCard(cwd, { ...fields, session: session.name }, { root, now, id: newCardId(root, now), notes, runCard });
     if (fields.items?.length && !card.items.length) continue;
+    if (fields.follows != null) {
+      const { card: original, item = null } = fields.follows;
+      card.follows = { card: original, item };
+    }
     const bytes = cardBytes(card);
-    if (!withinCardLimits(card, bytes, queuedBytes, allowLong, notes)) continue;
+    if (!withinCardLimits(card, bytes, queuedBytes, allowLong, notes, runCard)) continue;
+    const original = card.follows && cardWithAnswer(cwd, root, cardForAnswer(root, card.follows.card, card.follows.item),
+      card.follows.item, card.title, card.from, card.changedAt, card.id);
     if (!cards.length) await prepare(cwd);
     rememberSession(session);
     writeEntry(root, 'outbox', card.id, card);
+    if (original) writeEntry(root, 'outbox', original.id, original);
     cards.push(card);
     queuedBytes += bytes;
   }
@@ -314,10 +376,38 @@ function checkId(id) {
   return id;
 }
 
+const boxEntry = (root, box, id) => jsonFile(join(boardDir(root, box), `${id}.json`));
+const localCard = (root, id) => boxEntry(root, 'outbox', id) ?? boxEntry(root, 'sent', id);
+
+function cardForAnswer(root, id, item) {
+  const card = localCard(root, checkId(id));
+  if (!card) throw new Error(`No card ${id} in the outbox or sent.`);
+  if (item != null && !card.items?.some(entry => entry.id === item)) throw new Error(`${item} is not an item on card ${id}.`);
+  return card;
+}
+
+function cardWithAnswer(cwd, root, card, item, text, from, at, followUp) {
+  const thread = card.thread ?? [];
+  const number = Number(thread.at(-1)?.id.slice(1) ?? 0) + 1;
+  const entry = { id: `t${number}`, item, text, ...(followUp ? { card: followUp } : {}), from, at };
+  const updated = { ...card, thread: [...thread, entry].slice(-MAX_THREAD), status: 'replied', changedAt: at };
+  const slug = boardSlug(cwd), path = `cards/${card.id}`;
+  // The remote version is fetched at push time. Allow for a full 16-digit version rounded by Number.
+  const version = existsSync(join(boardDir(root, 'sent'), `${card.id}.json`)) ? 1e16 : undefined;
+  let dropped = 0;
+  while (writeBytes(slug, setOp(path, boardCardData(updated), version)) > MAX_WRITE_BYTES) {
+    if (updated.thread.length === 1) throw new Error(`${card.id}: card exceeds the ${MAX_WRITE_BYTES}-byte write limit with only the new thread entry.`);
+    updated.thread.shift();
+    dropped++;
+  }
+  if (dropped) console.error(`${card.id}: dropped ${dropped} oldest thread ${dropped === 1 ? 'entry' : 'entries'} to fit the ${MAX_WRITE_BYTES}-byte write limit.`);
+  return updated;
+}
+
 export async function withdrawCard(cwd, id, now = Date.now()) {
   checkId(id);
   const root = await prepare(cwd);
-  const card = jsonFile(join(boardDir(root, 'outbox'), `${id}.json`)) ?? jsonFile(join(boardDir(root, 'sent'), `${id}.json`));
+  const card = localCard(root, id);
   if (!card) throw new Error(`No card ${id} in the outbox or sent.`);
   const withdrawn = { ...card, status: 'withdrawn', changedAt: new Date(now).toISOString() };
   writeEntry(root, 'outbox', id, withdrawn);
@@ -361,10 +451,16 @@ export function checkReply(root, reply) {
     if (!item) return { error: `answer ${itemId} is not an item on the card` };
     const value = answer && typeof answer === 'object' ? answer.value : undefined;
     const note = answer?.note == null || answer.note === '' ? null : String(answer.note);
+    const ask = answer?.ask === true ? { ask: true } : {};
+    if ((ask.ask || reply.ask === true) && (value == null || value === '')) {
+      checked[itemId] = { value, note, ...ask };
+      continue;
+    }
     if (item.kind === 'text') {
       if (typeof value !== 'string') return { error: `answer ${itemId}: a text answer must be a string` };
       if (chars(value).length > MAX_TEXT) {
-        checked[itemId] = { value: clip(value, MAX_TEXT), note, truncated: true };
+        // This is an incoming user reply. The stored reply and receipt both mark the cut.
+        checked[itemId] = { value: clip(value, MAX_TEXT), note, ...ask, truncated: true };
         notes.push(`answer ${itemId} cut to ${MAX_TEXT} characters`);
         continue;
       }
@@ -372,9 +468,13 @@ export function checkReply(root, reply) {
       const allowed = item.kind === 'choice' ? item.options ?? [] : fixedValues[item.kind];
       if (!allowed.includes(value)) return { error: `answer ${itemId}: ${JSON.stringify(value ?? null)} is not one of ${allowed.map(option => JSON.stringify(option)).join(', ')}` };
     }
-    checked[itemId] = { value, note };
+    checked[itemId] = { value, note, ...ask };
   }
-  return { card, reply: { ...reply, answers: checked }, notes };
+  const { ask, history, ...fields } = reply;
+  return { card, reply: { ...fields, answers: checked,
+    ...(typeof ask === 'boolean' ? { ask } : {}),
+    ...(Array.isArray(history) ? { history: history.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)).slice(-10) } : {}),
+  }, notes };
 }
 
 function readEntries(path, kind) {
@@ -425,18 +525,40 @@ function queryEntries(text) {
 }
 
 const replyTime = reply => Date.parse(reply.changedAt ?? reply.answeredAt ?? '') || 0;
+const answeredAfter = (card, time, item) => card?.thread?.some(entry =>
+  Date.parse(entry?.at) > time && (item === undefined || entry.item === null || entry.item === item));
+const replyFollowsAnswer = (card, reply) => card?.status === 'replied' && reply
+  && replyTime(reply) > Date.parse(card.thread?.at(-1)?.at);
+
+function heldRound(root, id, card = localCard(root, id)) {
+  const inbox = boxEntry(root, 'inbox', id);
+  const saved = inbox ?? boxEntry(root, 'done', id);
+  return { saved, pending: Boolean(inbox), answered: Boolean(saved?.reply && answeredAfter(card, replyTime(saved.reply))) };
+}
+
+const previousRound = id => `${id}: previous round not handled yet; run ff board done ${id} (or apply) first`;
+
+function archiveRound(root, id) {
+  const dir = join(boardDir(root, 'rounds'), id);
+  mkdirSync(dir, { recursive: true });
+  let number = 1;
+  while (existsSync(join(dir, `${number}.json`))) number++;
+  retryIO(() => renameSync(join(boardDir(root, 'done'), `${id}.json`), join(dir, `${number}.json`)));
+}
 
 export async function receiveReplies(cwd, input, now) {
   const entries = typeof input === 'string' ? readEntries(resolve(cwd, input), 'replies') : input;
   const root = await prepare(cwd);
-  const received = [], dropped = [], skipped = [], newer = [];
+  const received = [], dropped = [], skipped = [], newer = [], blockedRounds = [];
   const latest = new Map(), heldLatest = new Map(), held = heldReplies(root);
   for (const { source, entry, error } of entries) {
     if (error) { dropped.push({ id: null, source, reason: error }); continue; }
     const unwrapped = unwrap(entry, 'cardId', 'reply');
     if (unwrapped.error) { dropped.push({ id: unwrapped.id ?? null, source, reason: unwrapped.error }); continue; }
     const id = unwrapped.data.cardId;
-    if (held.has(id)) {
+    const round = held.has(id) && heldRound(root, id);
+    const archive = round?.answered && !round.pending && replyTime(unwrapped.data) > replyTime(round.saved.reply);
+    if (round && !archive) {
       const previous = heldLatest.get(id);
       if (!previous || replyTime(unwrapped.data) >= replyTime(previous)) heldLatest.set(id, unwrapped.data);
       continue;
@@ -444,22 +566,31 @@ export async function receiveReplies(cwd, input, now) {
     const result = checkReply(root, unwrapped.data);
     if (result.error) { dropped.push({ id: unwrapped.data.cardId ?? null, source, reason: result.error }); continue; }
     const previous = latest.get(result.reply.cardId);
-    if (!previous || replyTime(result.reply) >= replyTime(previous.reply)) latest.set(result.reply.cardId, result);
+    if (!previous || replyTime(result.reply) >= replyTime(previous.reply)) latest.set(result.reply.cardId, { ...result, archive });
   }
-  for (const [id, { card, reply, notes }] of latest) {
+  for (const [id, { card, reply, notes, archive }] of latest) {
+    if (archive) archiveRound(root, id);
+    // A reply written after the session's answer shows the user has responded to it.
+    if (replyFollowsAnswer(card, reply)) {
+      card.status = 'answered';
+      writeEntry(root, 'sent', id, card);
+    }
     writeEntry(root, 'inbox', id, { card, reply, receivedAt: new Date(now ?? Date.now()).toISOString() });
     received.push({ id, title: card.title, notes });
   }
   for (const [id, reply] of heldLatest) {
-    const file = `${id}.json`;
-    const saved = jsonFile(join(boardDir(root, 'inbox'), file)) ?? jsonFile(join(boardDir(root, 'done'), file));
-    if (saved?.reply && replyTime(reply) > replyTime(saved.reply)) {
+    if (latest.has(id)) continue;
+    const card = localCard(root, id);
+    const { saved, pending, answered } = heldRound(root, id, card);
+    if (pending && answered) {
+      blockedRounds.push(id);
+    } else if (saved?.reply && replyTime(reply) > replyTime(saved.reply)) {
       newer.push({ id, time: reply.changedAt ?? reply.answeredAt });
     } else {
-      skipped.push({ id, title: jsonFile(join(boardDir(root, 'sent'), file))?.title });
+      skipped.push({ id, title: card?.title });
     }
   }
-  return { received, dropped, skipped, newer };
+  return { received, dropped, skipped, newer, blockedRounds };
 }
 
 export function listReplies(cwd = process.cwd(), { session, since } = {}) {
@@ -484,11 +615,61 @@ export function listReplies(cwd = process.cwd(), { session, since } = {}) {
 export const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
 export function replyLine({ id, card, reply, withdrawn }) {
   const answers = Object.entries(reply.answers ?? {}).map(([itemId, answer]) =>
-    `${itemId}=${oneLine(answer.value)}${answer.truncated ? ' [truncated]' : ''}${answer.note ? ` (${oneLine(answer.note)})` : ''}`);
+    `${itemId}=${oneLine(answer.value)}${reply.ask === true && answer.value != null && answer.value !== '' ? ' (leaning)' : ''}${answer.truncated ? ' [truncated]' : ''}${answer.note ? ` (${oneLine(answer.note)})` : ''}`);
   const parts = [`${id}${withdrawn ? ' [withdrawn]' : ''} ${oneLine(card.title)}`];
   if (answers.length) parts.push(answers.join('; '));
   parts.push(`${reply.verdict}${reply.note ? ` (${oneLine(reply.note)})` : ''}`);
   return parts.join(' | ');
+}
+
+export function unchangedAnswer(reply, item) {
+  const answer = reply.answers?.[item], previous = reply.history?.at(-1)?.answers?.[item];
+  // Skipped only when the previous round decided it: a question then means it was never written back.
+  // A sent-back round decided nothing either. The page clears notes for a new round, so an empty note repeats the earlier one.
+  const last = reply.history?.at(-1);
+  const asked = last?.ask === true || last?.verdict === 'reject' || previous?.ask === true || looksLikeQuestion(previous?.note);
+  const note = answer?.note ?? '';
+  return reply.ask !== true && answer && previous && answer.ask !== true && !asked
+    && answer.value === previous.value && (note === '' || note === (previous.note ?? ''));
+}
+
+function replyGroups({ id, card, reply, withdrawn }) {
+  const confirmed = [], changed = [], unchanged = [], answerFirst = [], maybeQuestion = [];
+  const cardAsk = reply.ask === true, cardNote = reply.note ?? null;
+  const items = new Map((card.items ?? []).map(item => [item.id, item]));
+  for (const item of cardAsk ? items.keys() : Object.keys(reply.answers ?? {})) {
+    const answer = reply.answers?.[item] ?? {};
+    const source = items.get(item);
+    const entry = { item, question: source?.question ?? null, value: answer.value ?? null,
+      provisional: source?.provisional ?? null, note: answer.note ?? null };
+    if (cardAsk || answer.ask === true) answerFirst.push(entry);
+    else if (unchangedAnswer(reply, item)) unchanged.push(entry);
+    else if (looksLikeQuestion(entry.note)) maybeQuestion.push(entry);
+    else if (entry.provisional != null ? entry.value === entry.provisional
+      : entry.value === 'yes' || entry.value === 'ok' || source?.kind === 'choice') confirmed.push(entry);
+    else changed.push(entry);
+  }
+  if (!cardAsk && looksLikeQuestion(cardNote)) maybeQuestion.push({ item: 'card', question: null, value: null, provisional: null, note: cardNote });
+  return { id, title: card.title, verdict: reply.verdict, withdrawn, confirmed, changed, unchanged, answerFirst, maybeQuestion, cardAsk, cardNote };
+}
+
+function groupedReplyLines(entry) {
+  const { confirmed, changed, unchanged, answerFirst, maybeQuestion, cardAsk, cardNote } = replyGroups(entry);
+  const lines = [replyLine(entry)];
+  const add = (label, items, showValue, hint = '', leaning = false) => {
+    if (!items.length) return;
+    const list = items.map(({ item, value, note }) => {
+      const shown = leaning && value != null && value !== '' ? `=${oneLine(value)} (leaning)` : showValue ? `=${oneLine(value)}` : '';
+      return `${item}${shown}${note ? ` (${oneLine(note)})` : ''}`;
+    });
+    lines.push(`  ${label}: ${list.join('; ')}${hint}`);
+  };
+  add('confirmed', confirmed, true);
+  add('changed', changed, true);
+  if (unchanged.length) lines.push(`  unchanged: ${unchanged.map(({ item }) => item).join(', ')}`);
+  add('answer first', cardAsk ? [...answerFirst, { item: 'card', note: cardNote }] : answerFirst, false, ' — do not act on it; answer with ff board answer', cardAsk);
+  add('note may be a question', maybeQuestion, false, ' — answer before acting');
+  return lines.join('\n');
 }
 
 // Relay commands print tool arguments for an interactive session to pass on.
@@ -507,6 +688,7 @@ const dbGet = (slug, path) => mcp('db_get', { slug, path });
 const dbQuery = (slug, collection, where, options) =>
   mcp('db_query', { slug, collection, where: where.map(([field, op, value]) => ({ field, op, value })), ...options });
 const dbWrite = (slug, ops) => mcp('db_write', { slug, ops });
+const writeBytes = (slug, write) => Buffer.byteLength(JSON.stringify(dbWrite(slug, [write])));
 const setOp = (path, data, ifVersion) => ({ op: 'set', path, data, ...(ifVersion === undefined ? {} : { ifVersion }) });
 
 function writeBatches(slug, ops) {
@@ -583,16 +765,27 @@ function versionMap(args) {
   return versions;
 }
 
-// A withdrawal of a sent card waits for the version of the remote row.
+// An update to a sent card waits for the version of the remote row.
 export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
   const versions = versionMap(args), root = boardRoot(cwd), cards = pendingCards(cwd), sent = new Set(listIds(root, 'sent'));
   for (const id of versions.keys()) if (!cards.some(card => card.id === id)) throw new Error(`${id} is not in the outbox.`);
-  const withdrawals = new Set(cards.filter(card => sent.has(card.id)).map(card => card.id));
-  const waiting = new Set(), done = new Set(listIds(root, 'done'));
+  const updates = new Map(cards.filter(card => sent.has(card.id)).map(card => [card.id, card]));
+  const waiting = new Set(), done = new Set(listIds(root, 'done')), pushedAlready = new Set();
   for (const { source, entry, error } of entries) {
     if (error) console.error(`- ${source}: ${error}`);
-    else if (withdrawals.has(entry.id)) {
-      if (['answered', 'claimed'].includes(entry.data?.status) && !done.has(entry.id)) waiting.add(entry.id);
+    else if (updates.has(entry.id)) {
+      const status = entry.data?.status;
+      const card = updates.get(entry.id), answering = card.status === 'replied';
+      let newClaim = false;
+      if (answering && status === 'claimed') {
+        // The pushed thread distinguishes a later claim from the claim this queued answer is for.
+        const pushed = Array.isArray(entry.data.thread) ? entry.data : boxEntry(root, 'sent', entry.id);
+        const latest = card.thread?.at(-1), remote = pushed?.thread?.at(-1);
+        const alreadyPushed = latest && remote && ['id', 'at', 'item', 'text', 'from', 'card'].every(key => latest[key] === remote[key]);
+        if (alreadyPushed) { pushedAlready.add(entry.id); continue; }
+        newClaim = heldRound(root, entry.id, pushed).answered;
+      }
+      if (answering ? status === 'answered' || newClaim : ['answered', 'claimed'].includes(status) && !done.has(entry.id)) waiting.add(entry.id);
       else if (!versions.has(entry.id)) {
         if (Number.isInteger(entry.version) && entry.version > 0) versions.set(entry.id, entry.version);
         else console.error(`- ${source}: missing or invalid version for ${entry.id}`);
@@ -604,7 +797,20 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
   const writes = [], needVersion = [];
   let more = 0;
   for (const { file, ...card } of cards) {
-    const inInbox = withdrawals.has(card.id) && existsSync(join(boardDir(root, 'inbox'), `${card.id}.json`));
+    const inInbox = updates.has(card.id) && card.status !== 'replied' && existsSync(join(boardDir(root, 'inbox'), `${card.id}.json`));
+    if (pushedAlready.has(card.id)) {
+      // The answer reached the board but was never marked sent: record it as sent instead of pushing it again.
+      const held = boxEntry(root, 'inbox', card.id) ?? boxEntry(root, 'done', card.id);
+      const read = held?.reply && replyTime(held.reply) > Date.parse(card.thread?.at(-1)?.at);
+      writeEntry(root, 'sent', card.id, read ? { ...card, status: 'answered' } : card);
+      unlinkSync(file);
+      console.error(`- ${card.id}: answer already on the board; marked sent.`);
+      continue;
+    }
+    if (waiting.has(card.id) && card.status === 'replied') {
+      console.error(`- ${card.id}: answer deferred; the user replied again. The next sync collects that reply; answer it, then push.`);
+      continue;
+    }
     if (inInbox || waiting.has(card.id)) {
       console.error(`- ${card.id}: withdrawal deferred; ${inInbox
         ? 'the answer is in the inbox. Run ff board apply or handle it before withdrawing.'
@@ -612,7 +818,7 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
       continue;
     }
     const version = versions.get(card.id);
-    if (version === undefined && withdrawals.has(card.id)) { needVersion.push(card.id); continue; }
+    if (version === undefined && updates.has(card.id)) { needVersion.push(card.id); continue; }
     if (legacy && writes.length === MAX_WRITES) { more++; continue; }
     const local = { ...card, changedAt }, data = boardCardData(local);
     const withdrawn = card.status === 'withdrawn';
@@ -620,7 +826,7 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
     const write = legacy
       ? { op: 'set', collection: 'cards', doc_id: card.id, ...(inline ? { data } : { file_path: file }), ...(version === undefined ? {} : { if_version: version }) }
       : setOp(`cards/${card.id}`, data, version);
-    if (!legacy && Buffer.byteLength(JSON.stringify(dbWrite(slug, [write]))) > MAX_WRITE_BYTES) {
+    if (!legacy && writeBytes(slug, write) > MAX_WRITE_BYTES) {
       console.error(`- ${card.id}: card exceeds the ${MAX_WRITE_BYTES}-byte write limit and stays in the outbox.`);
       continue;
     }
@@ -801,6 +1007,7 @@ async function readMessages(cwd, path, session, pasted) {
     if (card.from === 'user' && card.machine == null) {
       tag = time <= firstCheckTime ? `[standing instruction from user, ${new Date(time).toISOString().slice(0, 10)}]` : '[instruction from user]';
     }
+    // This is a read-only message summary.
     messages.push({ time, line: `${tag} ${oneLine(card.id)} ${oneLine(card.title)} | ${clip(oneLine(card.body), 500)}` });
   }
   if (badPaste) {
@@ -816,14 +1023,40 @@ async function readMessages(cwd, path, session, pasted) {
   if (newCards >= MESSAGE_PAGE_SIZE) console.log('More messages may be waiting. Run ff board messages again.');
 }
 
-export function statusPayload(cwd, args, status, now = Date.now(), legacy = false) {
-  const versions = versionMap(args);
-  if (status === 'claimed') {
-    const held = heldReplies(boardRoot(cwd)), skipped = [...versions.keys()].filter(id => held.has(id));
-    for (const id of skipped) versions.delete(id);
-    if (skipped.length) console.error(`Already held: ${skipped.join(', ')}`);
-    if (!versions.size) return [];
+function closeReason(root, id, card) {
+  if (card?.status === 'replied') return 'card is replied and waiting for the user to read the answer';
+  const reply = (boxEntry(root, 'inbox', id) ?? boxEntry(root, 'done', id))?.reply;
+  if (!reply) return null;
+  const time = replyTime(reply);
+  if ((reply.ask === true || looksLikeQuestion(reply.note)) && !answeredAfter(card, time, null)) return 'unanswered card question';
+  for (const [item, answer] of Object.entries(reply.answers ?? {})) {
+    if ((answer.ask === true || looksLikeQuestion(answer.note)) && !answeredAfter(card, time, item)) return `unanswered question on ${item}`;
   }
+  return null;
+}
+
+export function statusPayload(cwd, args, status, now = Date.now(), legacy = false, force = false) {
+  const versions = versionMap(args), root = boardRoot(cwd);
+  if (status === 'claimed') {
+    const held = heldReplies(root), skipped = [];
+    for (const id of versions.keys()) {
+      if (!held.has(id)) continue;
+      const { answered, pending } = heldRound(root, id);
+      if (answered && !pending) continue;
+      versions.delete(id);
+      if (answered) console.error(previousRound(id));
+      else skipped.push(id);
+    }
+    if (skipped.length) console.error(`Already held: ${skipped.join(', ')}`);
+  } else if (!force) {
+    for (const id of versions.keys()) {
+      const reason = closeReason(root, id, localCard(root, id));
+      if (!reason) continue;
+      console.error(`${id}: close skipped; ${reason}.`);
+      versions.delete(id);
+    }
+  }
+  if (!versions.size) return [];
   if (legacy && versions.size > MAX_WRITES) throw new Error(`At most ${MAX_WRITES} cards per batch; split the list.`);
   const changedAt = new Date(now).toISOString();
   if (!legacy) return writeBatches(boardSlug(cwd), [...versions].map(([id, ifVersion]) => ({ op: 'update', path: `cards/${id}`, data: { status, changedAt }, ifVersion })));
@@ -864,9 +1097,9 @@ export async function progressPayload(cwd, { ifVersion, legacy, ...options } = {
   return withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'progress', data, ...(ifVersion ? { if_version: ifVersion } : {}) });
 }
 
-const usage = 'usage: ff board [--tool artifactdata] [session|handover|post|preview|withdraw|pending|sent|receive|replies|done|page|link|sync|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
+const usage = 'usage: ff board [--tool artifactdata] [session|handover|post|answer|preview|withdraw|pending|sent|receive|replies|done|page|link|sync|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
 const switches = ['--stdin', '--allow-long', '--direct', '--new'];
-const postFlags = { '--zone': 'zone', '--title': 'title', '--body': 'body', '--session': 'session', '--to': 'to', '--due': 'due', '--urgency': 'urgency', '--ref': 'ref', '--json': 'json' };
+const postFlags = { '--zone': 'zone', '--title': 'title', '--body': 'body', '--session': 'session', '--to': 'to', '--due': 'due', '--urgency': 'urgency', '--ref': 'ref', '--json': 'json', '--follows': 'follows' };
 
 function parsePost(args) {
   const options = {}, items = [];
@@ -891,6 +1124,11 @@ function postFields(cwd, args) {
     try { fields = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw new Error(`Cannot read card from ${path}: ${error.message}`); }
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error(`${path} must hold one card object`);
     delete options.json;
+  }
+  if (options.follows !== undefined) {
+    const [card, item = null, extra] = options.follows.split(':');
+    if (extra !== undefined || item === '') throw new Error('--follows expects <id>[:<item>].');
+    options.follows = { card, item };
   }
   fields = { ...fields, ...options };
   if (items.length) fields.items = items;
@@ -946,9 +1184,11 @@ async function relayRound(cwd, { session }) {
   const local = command => `ff board${process.env.FF_BOARD_TOOL === 'artifactdata' ? ' --tool mcp' : ''} ${command}`;
   const recipient = `--session ${JSON.stringify(name)}`;
   const queued = listIds(root, 'outbox'), inbox = listIds(root, 'inbox');
-  const handled = new Set([...inbox, ...listIds(root, 'done')]);
-  const checkAnswers = queued.length || listIds(root, 'sent').some(id =>
-    !handled.has(id) && jsonFile(join(boardDir(root, 'sent'), `${id}.json`))?.status !== 'withdrawn');
+  const held = new Set([...inbox, ...listIds(root, 'done')]);
+  const checkAnswers = queued.length || listIds(root, 'sent').some(id => {
+    const card = localCard(root, id);
+    return card?.status !== 'withdrawn' && (!held.has(id) || heldRound(root, id, card).answered);
+  });
   if (!checkAnswers && !inbox.length) {
     console.log(`Nothing queued. Check broadcasts with ${local(`messages ${recipient}`)}.`);
     return;
@@ -964,7 +1204,7 @@ async function relayRound(cwd, { session }) {
   }
   if (checkAnswers) {
     steps.push(pullPayload(cwd),
-      `${local('claim <id@version>...')} with answered or claimed rows. Already held cards are skipped. Keep the versions returned by successful claims. Skip the reply steps when there are no claim writes.`,
+      `${local('claim <id@version>...')} with answered or claimed rows. Already held rounds are skipped. Keep the versions returned by successful claims. Skip the reply steps when there are no claim writes.`,
       `${local('replies-query <claimed ids>')} for successful claims.`,
       `${local('receive --stdin')} with the replies-query result.`);
   }
@@ -998,6 +1238,7 @@ export async function board(args = [], cwd = process.cwd()) {
     if (info) console.log(`Board: ${info.url} (page version ${info.pageVersion ?? 'unknown'})`);
     else if (existsSync(file)) console.log(`Cannot read the board address from ${file}. Fix it and try again.`);
     else console.log('No board yet.');
+    noteAnswerUpgrade(info);
     // The relay collects only cards whose machine matches this name, so it must be the value postCard writes.
     console.log(`Machine: ${hostname()}`);
     console.log(sessionLine(sessionInfo(cwd)));
@@ -1031,12 +1272,36 @@ export async function board(args = [], cwd = process.cwd()) {
     if (card) console.log(`${card.id} (${cardBytes(card)} bytes)\nNext: ff board sync.`);
     return 0;
   }
+  if (command === 'answer') {
+    const { options, positional } = flags(rest, ['--item', '--text', '--json', '--session'], command);
+    if (positional.length !== 1 || (options.text === undefined) === (options.json === undefined)) {
+      throw new Error('usage: ff board answer <id> [--item <i>] (--text <t> | --json <file>) [--session <s>]');
+    }
+    const [id] = positional, item = options.item ?? null;
+    let text = options.text;
+    if (options.json !== undefined) {
+      const path = resolve(cwd, options.json);
+      let value;
+      try { value = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw new Error(`Cannot read answer from ${path}: ${error.message}`); }
+      text = typeof value === 'string' ? value : value?.text;
+    }
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Answer text is empty or is not a string.');
+    if (chars(text).length > MAX_ANSWER) throw new Error(`Answer text exceeds ${MAX_ANSWER} characters.`);
+    const root = boardRoot(cwd), card = cardForAnswer(root, id, item), session = sessionInfo(cwd, options.session);
+    const updated = cardWithAnswer(cwd, root, card, item, text, session.name, new Date().toISOString());
+    await prepare(cwd);
+    rememberSession(session);
+    writeEntry(root, 'outbox', id, updated);
+    console.log(`${id}\nNext: ff board sync.`);
+    noteAnswerUpgrade(boardInfo(cwd));
+    return 0;
+  }
   if (command === 'preview') {
     if (rest.length !== 1) throw new Error('usage: ff board preview <id|draft file>');
     const [target] = rest;
     if (!cardId.test(target)) return (await import('./boardsync.mjs')).boardSync(command, rest, cwd);
     const root = boardRoot(cwd);
-    const card = jsonFile(join(boardDir(root, 'outbox'), `${target}.json`)) ?? jsonFile(join(boardDir(root, 'sent'), `${target}.json`));
+    const card = localCard(root, target);
     if (!card) throw new Error(`No card ${target} in the outbox or sent.`);
     console.log(cardPreview(card));
     return 0;
@@ -1055,7 +1320,16 @@ export async function board(args = [], cwd = process.cwd()) {
   if (command === 'sent' || command === 'done') {
     const ids = idsOrUsage(rest, command);
     const root = await prepare(cwd), [from, to] = command === 'sent' ? ['outbox', 'sent'] : ['inbox', 'done'];
-    const missing = ids.filter(id => !move(root, from, to, id));
+    const missing = ids.filter(id => {
+      if (!move(root, from, to, id)) return true;
+      if (command === 'sent') {
+        const card = boxEntry(root, 'sent', id);
+        if (card?.status === 'replied' && replyFollowsAnswer(card, heldRound(root, id, card).saved?.reply)) {
+          writeEntry(root, 'sent', id, { ...card, status: 'answered' });
+        }
+      }
+      return false;
+    });
     const moved = ids.length - missing.length;
     console.log(`Moved ${moved} to ${to}/.`);
     if (missing.length) console.error(`Not in ${from}/: ${missing.join(', ')}`);
@@ -1064,26 +1338,30 @@ export async function board(args = [], cwd = process.cwd()) {
   if (command === 'receive') {
     const { path, entries } = relayInput(rest, command);
     if (path !== undefined && !path.toLowerCase().endsWith('.json') && !existsSync(resolve(cwd, path))) console.log(`Nothing at ${resolve(cwd, path)}; no replies to take in.`);
-    const { received, dropped, skipped, newer } = await receiveReplies(cwd, entries ?? path);
+    const { received, dropped, skipped, newer, blockedRounds } = await receiveReplies(cwd, entries ?? path);
     await rememberRelaySession(cwd);
     console.log(`Received ${received.length}, dropped ${dropped.length}${skipped.length ? `, already held ${skipped.length}` : ''}.`);
     for (const entry of received) console.log(`+ ${entry.id} ${oneLine(entry.title)}${entry.notes.length ? ` (${entry.notes.join('; ')})` : ''}`);
     for (const entry of dropped) console.log(`- ${entry.id ?? entry.source}: ${entry.reason}`);
     for (const entry of skipped) console.log(`= ${entry.id} ${oneLine(entry.title)}`);
     for (const entry of newer) console.log(`newer reply not taken: ${entry.id} ${oneLine(entry.time)}`);
+    for (const id of blockedRounds) console.error(previousRound(id));
     return 0;
   }
   if (command === 'replies') {
     const options = {};
     for (let i = 0; i < rest.length; i++) {
-      const flag = rest[i], value = rest[++i];
+      const flag = rest[i];
+      if (flag === '--json') { options.json = true; continue; }
       if (!['--session', '--since'].includes(flag)) throw new Error(`Unknown board replies option: ${flag}`);
+      const value = rest[++i];
       if (value === undefined || value.startsWith('--')) throw new Error(`${flag} needs a value`);
       if (flag === '--since' && !Number.isFinite(Date.parse(value))) throw new Error(`--since is not a date: ${value}`);
       options[flag.slice(2)] = value;
     }
     const replies = listReplies(cwd, options);
-    console.log(replies.length ? replies.map(replyLine).join('\n') : 'No replies.');
+    if (options.json) printJson(replies.map(replyGroups), legacy);
+    else console.log(replies.length ? replies.map(groupedReplyLines).join('\n') : 'No replies.');
     return 0;
   }
   if (command === 'page') {
@@ -1124,6 +1402,7 @@ export async function board(args = [], cwd = process.cwd()) {
   }
   if (command === 'sync') {
     const { options } = flags(rest, ['--session'], command, 0);
+    noteAnswerUpgrade(boardInfo(cwd));
     if (legacy) console.log('Sync uses MCP tools. With ArtifactData, run the individual commands.');
     else await relayRound(cwd, options);
     return 0;
@@ -1161,8 +1440,11 @@ export async function board(args = [], cwd = process.cwd()) {
     return 0;
   }
   if (command === 'claim' || command === 'close') {
-    if (!rest.length) throw new Error(`usage: ff board ${command} <id@version>...`);
-    const result = statusPayload(cwd, rest, command === 'claim' ? 'claimed' : 'done', Date.now(), legacy);
+    const close = command === 'close', force = close && rest.includes('--force');
+    const ids = force ? rest.filter(arg => arg !== '--force') : rest;
+    if (!ids.length) throw new Error(`usage: ff board ${command} <id@version>...${close ? ' [--force]' : ''}`);
+    const result = statusPayload(cwd, ids, close ? 'done' : 'claimed', Date.now(), legacy, force);
+    if (close && Array.isArray(result) && !result.length) return 0;
     await rememberRelaySession(cwd);
     if (legacy) printJson(result, true);
     else printCalls(result, false);
