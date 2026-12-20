@@ -1,1 +1,1 @@
-@node "%~dp0..\clif.mjs" %*
+@node "%~dp0..\cli\ff.mjs" %*
