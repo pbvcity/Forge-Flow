@@ -7,6 +7,7 @@ import { resolveCodexModel } from './codexmodels.mjs';
 import { commandTemplate } from './proc.mjs';
 
 export const builtInExecutors = {
+  agy: { cmd: 'agy --no-server --input-format text --disable-slash-commands --mode auto', profile: 'gemini' },
   claude: { cmd: 'claude -p --permission-mode acceptEdits --allowedTools Read,Edit,Write,Bash', profile: 'claude' },
   codex: { cmd: 'codex exec --sandbox workspace-write -c approval_policy=never -c sandbox_workspace_write.network_access=true', profile: 'gpt', idleMinutes: 10 },
 };
@@ -32,11 +33,14 @@ export function readConfig(cwd = process.cwd(), home = homedir(), warn = console
   const config = configDefaults(home);
   config.paths.temp = relative(cwd, tempDir(cwd));
   const found = [];
-  let userExecutors;
+  let userExecutors, userUpdate;
   let projectExecutors = [];
   for (const [index, path] of [join(home, '.ff/config.json'), join(cwd, '.ff/config.json')].entries()) {
     // Snapshot before project overrides; attach derived tables after merging all file keys.
-    if (index === 1) userExecutors = { ...config.executors };
+    if (index === 1) {
+      userExecutors = { ...config.executors };
+      userUpdate = { ...config.update };
+    }
     let value;
     try { value = JSON.parse(readFileSync(path, 'utf8')); found.push(path); }
     catch (error) { if (error.code !== 'ENOENT') warn(`${path}: ${error.message}; using defaults`); continue; }
@@ -60,7 +64,7 @@ export function readConfig(cwd = process.cwd(), home = homedir(), warn = console
       } else config[key] = item;
     }
   }
-  return { config: { ...config, userExecutors, projectExecutors }, found };
+  return { config: { ...config, userExecutors, userUpdate, projectExecutors }, found };
 }
 export function resolveBuilder(config, role = config.roles.builder) {
   if (role === 'host') return { note: 'builder is host: run this card in a clean host sub-agent or configure roles.builder' };
@@ -72,12 +76,35 @@ export function resolveBuilder(config, role = config.roles.builder) {
     const match = role.match(/^pi:([^/]+)\/(.+):([^:]+)$/);
     if (match) return { cmd: ['pi', '--print', '--no-session', '--provider', match[1], '--model', match[2], '--thinking', match[3]], profile: /gpt|codex|o[134]-/i.test(match[2]) ? 'gpt' : /claude/i.test(match[2]) ? 'claude' : 'generic' };
   }
+  if (typeof role === 'string' && role.startsWith('agy:')) {
+    const spec = role.slice(4).trim();
+    if (!spec) return { note: `${role}: expected a model name after agy:` };
+    const match = spec.match(/^([\w.-]+(?:\/[\w.-]+)?)(?::(low|medium|high|xhigh|max))?$/);
+    if (!match) return { note: `${role}: expected agy:<model>[:<effort>] with low, medium, high, xhigh or max` };
+    const [, target, effort] = match;
+    const family = ['neon', 'carbon', 'helium', 'hydrogen', 'argon'].includes(target);
+    const orchestrator = ['orchestrator', 'orchestrator-neon', 'orchestrator-carbon'].includes(target);
+    if (orchestrator && effort) return { note: `${role}: Orchestrator models do not accept an effort level` };
+    let slug = target;
+    if (family) slug = `${target === 'helium' ? 'gemini' : 'gemini-4'}-${target}-${effort || 'high'}`;
+    if (orchestrator) slug = target === 'orchestrator-carbon' ? 'gemini-pro-orchestrator' : 'gemini-pro-orchestrator-neon';
+    const base = config.executors.agy;
+    if (!base?.cmd) return { note: 'No executor configured for builder agy' };
+    const template = Array.isArray(base.cmd) ? { command: base.cmd[0], args: base.cmd.slice(1) } : commandTemplate(base.cmd);
+    const replace = ['-m', '--model'];
+    if (family || orchestrator || effort) replace.push('--effort');
+    const args = template.args.filter((arg, i) => !replace.includes(template.args[i - 1]) && !replace.includes(arg.split('=')[0]));
+    const cmd = [template.command, ...args, '--model', slug];
+    if (!family && effort) cmd.push('--effort', effort);
+    const profile = /claude/i.test(slug) ? 'claude' : /gpt|codex|^o[134]-/i.test(slug) ? 'gpt' : base.profile || 'gemini';
+    return { ...base, cmd, model: slug, profile };
+  }
   if (typeof role === 'string' && role.startsWith('codex:')) {
     const base = config.executors.codex;
     if (!base?.cmd) return { note: `No executor configured for builder codex` };
     const resolved = resolveCodexModel(role.slice(6).trim());
     if (resolved.error) return { note: resolved.error };
-    if (!/^[\w.-]+$/.test(resolved.slug)) return { note: `${role}: unusable model name ${JSON.stringify(resolved.slug)}` };
+    if (!/^[\w.-]+(?:\/[\w.-]+)?$/.test(resolved.slug)) return { note: `${role}: unusable model name ${JSON.stringify(resolved.slug)}` };
     // The role's model replaces any model the executor command sets.
     const template = Array.isArray(base.cmd) ? { command: base.cmd[0], args: base.cmd.slice(1) } : commandTemplate(base.cmd);
     const args = template.args.filter((arg, index) => !['-m', '--model'].includes(arg) && !['-m', '--model'].includes(template.args[index - 1]) && !arg.startsWith('--model='));

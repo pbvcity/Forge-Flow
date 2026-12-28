@@ -1,6 +1,6 @@
 # Forge Flow board: usage guide
 
-Forge Flow keeps this file next to your user rules and refreshes it when the plugin updates. Do not edit it; put your own rules in the rules file beside it.
+Forge Flow keeps this file next to your user rules (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md`, or `~/.gemini/AGENTS.md`) and refreshes it when the plugin updates. Do not edit it; put your own rules in the rules file beside it.
 
 The board is one private claude.ai page per project. The user reads and answers it, from a phone too, instead of scrolling back through conversations. Sessions use it to ask, to report, and to tell each other what changed. Use `ff board` commands to generate payloads and pass them on unchanged. `ff` means the Forge Flow CLI (`node <plugin>/cli/ff.mjs`).
 
@@ -12,7 +12,7 @@ The board is opt-in. Without a board (`ff board` prints no link), the usual work
 |---|---|---|
 | Claude Code with the `claude-artifacts` MCP tools | yes | yes, using the default payloads |
 | Older Claude Code with `Artifact` and `ArtifactData` | yes | yes, add `--tool artifactdata` or set `FF_BOARD_TOOL=artifactdata` |
-| Hosts with neither tool set, such as Codex, Pi, `claude -p`, and `ff run` executors | yes | cards wait for a Claude Code session |
+| Hosts with neither tool set, such as Antigravity, Codex, Pi, `claude -p`, and `ff run` executors | yes | cards wait for a Claude Code session |
 
 Writing to the board follows Claude Code's permission mode: `bypassPermissions` and `auto` write directly; `default` and `acceptEdits` ask the user once per write call, so keep each relay to as few calls as the commands give you.
 
@@ -54,7 +54,7 @@ Use `ff board handover --from <name> --to <name>` to move queued cards, pushed c
 
 ## Putting things on the board
 
-When the project has a board, ask through a card in Claude Code interactive sessions and link to the board in your reply. On Codex, Pi, `claude -p`, and inside `ff run`, ask in the conversation. You can also queue a card for a Claude Code session to relay.
+When the project has a board, ask through a card in Claude Code interactive sessions and link to the board in your reply. On Antigravity, Codex, Pi, `claude -p`, and inside `ff run`, ask in the conversation. You can also queue a card for a Claude Code session to relay.
 
 A card asks a person a question in plain words. Rewrite repository records as short questions someone can answer on a phone. Keep about 15 open cards at most and about 8 items per card.
 

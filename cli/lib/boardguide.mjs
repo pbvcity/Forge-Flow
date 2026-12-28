@@ -15,7 +15,7 @@ const readText = path => { try { return readFileSync(path, 'utf8'); } catch { re
 
 // Next to each user rules file that exists, with or without Forge Flow sections in it.
 export const guideTargets = (cwd, { home = homedir(), env = process.env } = {}) =>
-  userRulesCandidates({ home, env }).filter(file => readText(file.path) !== null).map(file => join(dirname(file.path), GUIDE_NAME));
+  [...new Set(userRulesCandidates({ home, env }).filter(file => readText(file.path) !== null).map(file => join(dirname(file.path), GUIDE_NAME)))];
 
 // Writes the guide where it is missing or differs; returns what was written. Never touches other files.
 export function installGuide(cwd = process.cwd(), { home = homedir(), env = process.env, root = pluginRoot } = {}) {

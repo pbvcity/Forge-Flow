@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
 import { join } from 'node:path';
 import { runProcess } from './proc.mjs';
 import { readConfig, resolveBuilder } from './config.mjs';
 import { resolveReviewer } from './review.mjs';
 import { invocation } from './run.mjs';
-import { updateStatus } from './update.mjs';
+import { latestTag, updateStatus } from './update.mjs';
 import { notifyChannels, notifySettings } from './notify.mjs';
 import { protectionState } from './protect.mjs';
 import { initState } from './init.mjs';
@@ -40,7 +41,10 @@ export function sessionTiers(home = homedir()) {
   };
   const claude = count(join(home, '.claude', 'agents'), '.md', /^(?:model|effort):\s*\S/m);
   const codex = count(join(home, '.codex', 'agents'), '.toml', /^(?:model|model_reasoning_effort)\s*=/m);
-  return claude || codex ? `Claude Code ${claude}, Codex ${codex}` : 'none (setup can add three)';
+  const agy = count(join(home, '.gemini', 'config', 'agents'), '.md', /^model:\s*\S/m);
+  if (!claude && !codex && !agy) return 'none (setup can add three)';
+  if (claude || codex) return `Claude Code ${claude}, Codex ${codex}${agy ? `, Antigravity ${agy}` : ''}`;
+  return `Antigravity ${agy}`;
 }
 
 // What each `codex:<family>` role resolves to, and any model cache an older Codex client left behind.
@@ -67,6 +71,11 @@ export function boardState(cwd) {
 }
 
 export function loginEvidence(name, env = process.env, home = homedir(), platform = process.platform) {
+  if (name === 'agy') {
+    if (env.GEMINI_API_KEY) return 'found (GEMINI_API_KEY)';
+    if (env.AGY_ADC_AUTH && !/^(0|false)$/i.test(env.AGY_ADC_AUTH)) return 'found (AGY_ADC_AUTH)';
+    return 'unknown';
+  }
   const variables = name === 'codex' ? ['OPENAI_API_KEY'] : name === 'claude' ? ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] : [];
   for (const variable of variables) if (env[variable]) return `found (${variable})`;
   const file = name === 'codex' ? join(env.CODEX_HOME || join(home, '.codex'), 'auth.json')
@@ -84,7 +93,7 @@ export function loginEvidence(name, env = process.env, home = homedir(), platfor
 export async function doctor(cwd = process.cwd()) {
   console.log(`Node ${process.version} (${Number(process.versions.node.split('.')[0]) >= 22 ? 'supported' : 'unsupported; Node 22+ required'})`);
   const families = new Set();
-  const names = ['git', 'claude', 'codex', 'pi', 'opencode', 'grok'];
+  const names = ['git', 'claude', 'codex', 'agy', 'pi', 'opencode', 'grok'];
   const { config, found } = readConfig(cwd);
   autoSyncAgents(config);
   const roleCommands = new Map();
@@ -100,25 +109,58 @@ export async function doctor(cwd = process.cwd()) {
     roleCommands.set(role, command);
     if (!names.includes(command)) names.push(command);
   }
+  const latestPromise = latestTag(cwd, config);
   const results = await Promise.all(names.map(name => runProcess(name, ['--version'], { cwd, timeoutMs: 15000 })));
+  let agyLogin = 'not found';
   for (let i = 0; i < names.length; i++) {
     const result = results[i], name = names[i];
     console.log(`${name}: ${result.timedOut ? 'timed out' : result.exitCode === 0 ? result.stdout.trim() || result.stderr.trim() || 'available (no version output)' : 'unavailable'}`);
-    if (name !== 'git' && result.exitCode === 0 && !result.timedOut) console.log(`  login: ${loginEvidence(name)}`);
+    if (name !== 'git' && result.exitCode === 0 && !result.timedOut) {
+      let login = loginEvidence(name);
+      if (name === 'agy' && login === 'unknown') {
+        const probe = await runProcess('agy', ['login', '--status'], { cwd, timeoutMs: 10000 });
+        const status = `${probe.stdout}\n${probe.stderr}`;
+        if (!probe.timedOut && probe.exitCode === 0 && /\b(?:signed in|logged in|authenticated)\b/i.test(status)) login = 'found (agy login)';
+        else if (!probe.timedOut && probe.exitCode !== 0 && /\b(?:not signed in|not logged in|authentication required)\b/i.test(status)) login = 'not found';
+      }
+      if (name === 'agy') agyLogin = login;
+      console.log(`  login: ${login}`);
+    }
     if (result.exitCode === 0 && ['claude', 'codex', 'grok'].includes(name)) families.add({ claude: 'anthropic', codex: 'openai', grok: 'xai' }[name]);
   }
-  if (results[names.indexOf('pi')].exitCode === 0) {
-    const models = await runProcess('pi', ['--list-models'], { cwd, timeoutMs: 30000 });
-    if (models.exitCode === 0) for (const [vendor, list] of groupModels(models.stdout)) {
+  const agy = results[names.indexOf('agy')];
+  const pi = results[names.indexOf('pi')];
+  const opencode = results[names.indexOf('opencode')];
+  const [agyModels, piModels, opencodeModels] = await Promise.all([
+    agy.exitCode === 0 && !agy.timedOut && agyLogin !== 'not found' ? runProcess('agy', ['models'], { cwd, timeoutMs: 30000 }) : null,
+    pi.exitCode === 0 ? runProcess('pi', ['--list-models'], { cwd, timeoutMs: 30000 }) : null,
+    opencode.exitCode === 0 ? runProcess('opencode', ['models'], { cwd, timeoutMs: 30000 }) : null,
+  ]);
+  if (agy.exitCode === 0 && !agy.timedOut) {
+    const groups = new Map();
+    if (agyModels && agyModels.exitCode === 0 && !agyModels.timedOut) for (const line of stripVTControlCharacters(agyModels.stdout).split(/[\r\n]+/)) {
+      const slug = line.trim().match(/^([a-z0-9][a-z0-9._]*-[a-z0-9._-]+)\s+\S/i)?.[1];
+      if (!slug) continue;
+      const family = modelFamily(slug, 'google');
+      if (!groups.has(family)) groups.set(family, []);
+      groups.get(family).push(slug);
+    }
+    if (!groups.size) families.add('google');
+    for (const [family, list] of groups) {
+      families.add(family);
+      console.log(`agy ${family}: ${list.join(', ')}`);
+    }
+  }
+  if (pi.exitCode === 0) {
+    if (piModels.exitCode === 0) for (const [vendor, list] of groupModels(piModels.stdout)) {
       console.log(`pi ${vendor}: ${list.join(', ')}`);
       for (const model of list) families.add(modelFamily(model, vendor));
-    } else console.log(`pi model list ${models.timedOut ? 'timed out' : 'unavailable'}`);
+    } else console.log(`pi model list ${piModels.timedOut ? 'timed out' : 'unavailable'}`);
   }
-  if (results[names.indexOf('opencode')].exitCode === 0) {
-    const models = await runProcess('opencode', ['models'], { cwd, timeoutMs: 30000 });
-    if (models.exitCode === 0) {
+  if (opencode.exitCode === 0) {
+    if (opencodeModels.exitCode === 0) {
       const providers = new Map();
-      for (const line of models.stdout.split(/\r?\n/)) {
+      for (const line of opencodeModels.stdout.split(/\r?\n/)) {
         const match = line.trim().match(/^([^/\s]+)\/(\S+)$/);
         if (!match) continue;
         if (!providers.has(match[1])) providers.set(match[1], []);
@@ -126,7 +168,7 @@ export async function doctor(cwd = process.cwd()) {
         families.add(modelFamily(match[2], match[1]));
       }
       for (const [provider, list] of providers) console.log(`opencode ${provider}: ${list.join(', ')}`);
-    } else console.log(`opencode model list ${models.timedOut ? 'timed out' : 'unavailable'}`);
+    } else console.log(`opencode model list ${opencodeModels.timedOut ? 'timed out' : 'unavailable'}`);
   }
   console.log(`Config: ${found.length ? found.join(', ') : 'not found (defaults)'}`);
   if (config.projectExecutors.length) console.log(`Project executors: ${config.projectExecutors.join(', ')} (builders use these definitions; review and council ignore them)`);
@@ -142,7 +184,7 @@ export async function doctor(cwd = process.cwd()) {
   console.log(`Rules version: ${RULES_VERSION} current; ${ruleFiles.length ? ruleFiles.map(file => `${file.label} ${file.version}${file.changes.length ? ' (align with the init skill)' : ''}`).join(', ') : 'no rules file holds Forge Flow rules'}`);
   console.log(`Temp folder: ${layout.temp}/ (${layout.tempIgnored ? 'ignored' : 'not ignored'})`);
   console.log(`Model families: ${families.size} (inferred from CLI/model names; availability is not authentication)`);
-  await updateStatus(cwd, config);
+  await updateStatus(cwd, config, latestPromise);
   console.log(`Session tiers: ${sessionTiers()}`);
   console.log(`Codex agents: ${agentsStatus()}`);
   for (const line of codexModelLines()) console.log(line);

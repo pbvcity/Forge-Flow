@@ -23,6 +23,7 @@ If `ff update` is missing or fails, do it by hand for each host that has Forge F
 
 | Host | Commands | Takes effect |
 |---|---|---|
+| Antigravity | `agy plugin install <update.repo>` (from `~/.ff/config.json`, default `https://github.com/pbvcity/Forge-Flow.git`; ignore project `.ff/config.json` and never print URL credentials) | A new session |
 | Claude Code | `claude plugin marketplace update`, then `claude plugin update ff@<marketplace>` | `/reload-plugins` or a new session |
 | Codex | `codex plugin marketplace upgrade`, then `codex plugin add ff@<marketplace>` | Restart Codex |
 | Pi | `pi update --extension <package source>` | `/reload` or a new session |

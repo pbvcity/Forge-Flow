@@ -2,12 +2,12 @@
 // slug Codex has listed. Several local Codex clients (CLI, desktop, IDE) rewrite ~/.codex/models_cache*.json
 // and an older one lists older models, so every slug ever listed is kept in ~/.ff/codex-models-seen.json
 // and an older client's rewrite cannot downgrade the choice.
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { atomicWrite } from './fsx.mjs';
 
-const slugPattern = /^gpt-(\d+(?:\.\d+)*)-(.+)$/;
+const slugPattern = /^(?:[\w.-]+\/)?gpt-(\d+(?:\.\d+)*)-(.+)$/;
 const readJson = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
 export const seenFile = (home = homedir()) => join(home, '.ff', 'codex-models-seen.json');
@@ -21,16 +21,32 @@ export function compareVersions(a, b) {
 
 const parse = slug => { const match = slug.match(slugPattern); return match && { slug, version: match[1], family: match[2] }; };
 const newest = (slugs, family) => slugs.map(parse).filter(item => item?.family === family)
-  .reduce((best, item) => !best || compareVersions(item.version, best.version) > 0 ? item : best, null)?.slug;
+  .reduce((best, item) => {
+    if (!best) return item;
+    const order = compareVersions(item.version, best.version);
+    return order > 0 || (order === 0 && best.slug.includes('/') && !item.slug.includes('/')) ? item : best;
+  }, null)?.slug;
 
 function caches(home, env) {
   const dir = env.CODEX_HOME || join(home, '.codex');
   let names = [];
   try { names = readdirSync(dir).filter(name => /^models_cache.*\.json$/.test(name)).sort(); } catch {}
-  return names.map(name => {
-    const value = readJson(join(dir, name));
+  const files = names.map(name => join(dir, name));
+  try {
+    for (const line of readFileSync(join(dir, 'config.toml'), 'utf8').split(/\r?\n/)) {
+      if (/^\s*\[/.test(line)) break;
+      const match = line.match(/^\s*model_catalog_json\s*=\s*(?:("(?:[^"\\]|\\.)+")|'([^']*)')\s*(?:#.*)?$/);
+      if (!match) continue;
+      const raw = match[1] ? JSON.parse(match[1]) : match[2];
+      const file = raw ? resolve(dir, raw) : '';
+      if (file && existsSync(file)) files.push(file);
+      break;
+    }
+  } catch {}
+  return files.map(file => {
+    const value = readJson(file);
     const slugs = (Array.isArray(value?.models) ? value.models : []).filter(model => model?.visibility !== 'hide' && typeof model?.slug === 'string').map(model => model.slug);
-    return { file: join(dir, name), client: typeof value?.client_version === 'string' ? value.client_version : '', slugs };
+    return { file, client: typeof value?.client_version === 'string' ? value.client_version : '', slugs };
   });
 }
 

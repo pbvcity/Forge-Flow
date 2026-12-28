@@ -27,7 +27,7 @@ Running it again later adds only what is missing, so it is safe in a project ini
 
 ## 3. Align rules
 
-Forge Flow's rules live in rules files: `Files and folders` and `Notifications` in the project's `AGENTS.md` or `CLAUDE.md`, and the `Delegation` section from setup in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or `~/.pi/agent/AGENTS.md`. Each file carries one `<!-- forge-flow rules N -->` line saying which version of the rules it was aligned with; a file with Forge Flow rules but no such line is at version 1.
+Forge Flow's rules live in rules files: `Files and folders` and `Notifications` in the project's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`, and the `Delegation` section from setup in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md`, or `~/.gemini/AGENTS.md`. Each file carries one `<!-- forge-flow rules N -->` line saying which version of the rules it was aligned with; a file with Forge Flow rules but no such line is at version 1.
 
 ```
 node <this skill's directory>/../../cli/ff.mjs init --rules

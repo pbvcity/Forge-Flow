@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "forge-flow",
+  "displayName": "Forge Flow",
+  "version": "2.7.0",
+  "description": "Forge Flow: engineering workflow for coding agents with risk-tiered verification, cross-family reviews, and unattended plan runs.",
+  "skills": [
+    "./agy-skills"
+  ],
+  "suggestedPrompts": [
+    "/ff-go Start this task with the Forge Flow workflow",
+    "/ff-plan Turn this goal into a PLAN.md with tasks and acceptance commands",
+    "/ff-review Review my current changes for real loss"
+  ],
+  "author": {
+    "name": "pbvcity"
+  },
+  "repository": "https://github.com/pbvcity/Forge-Flow",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "code-review",
+    "planning",
+    "verification",
+    "multi-agent"
+  ]
+}

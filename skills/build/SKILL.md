@@ -32,9 +32,9 @@ Use the reuse ladder before writing code: does this need to exist, does the repo
 
 ## 3. Dispatch when it helps
 
-Work in the current session by default. Dispatch when the configured builder differs from you, or when independent tasks can run in parallel. Check `roles.builder` in `~/.ff/config.json`.
+Work in the current session by default. Dispatch when the configured builder differs from you, or when independent tasks can run in parallel. When the current session is already an Antigravity `Orchestrator` session (which pairs planner and executor internally), keep single in-session tasks in this session instead of re-dispatching to a same-family Gemini `ff run` builder; use `ff run` for unattended plans, parallel lanes, or cross-family builders (such as `codex`). Check `roles.builder` in `~/.ff/config.json`.
 
-Write a work card from "Work cards" in the playbook, and add `../../playbook/executors/<profile>.md`, using `generic`, `gpt`, or `claude`.
+Write a work card from "Work cards" in the playbook, and add `../../playbook/executors/<profile>.md`, using `generic`, `gpt`, `claude`, or `gemini`.
 
 ```
 node <this skill's directory>/../../cli/ff.mjs run <card file>
@@ -42,11 +42,11 @@ node <this skill's directory>/../../cli/ff.mjs run <card file>
 
 If `ff run` is missing or fails, use a host sub-agent with the same card. If the host has none, do the task here. Note which one happened. Do not block on the tool.
 
-For read-only reads of a result, the plugin ships two agents: `ff:ff-review` and `ff:ff-diagnose` on Claude Code, and `ff_review` and `ff_diagnose` on Codex (synced by `ff` into `~/.codex/agents/`, read-only by instruction only). Give them the diff or patch path and the evidence, never a request to change files.
+For read-only reads of a result, the plugin ships two agents: `ff-review` and `ff-diagnose` on Antigravity (host-enforced read-only), `ff:ff-review` and `ff:ff-diagnose` on Claude Code, and `ff_review` and `ff_diagnose` on Codex (synced by `ff` into `~/.codex/agents/`, read-only by instruction only). Give them the diff or patch path and the evidence, never a request to change files.
 
 The exit code is not the result. After any dispatch, read the real diff and rerun acceptance yourself.
 
-If a dispatched task fails, do not retry blind. Have the read-only `ff-diagnose` sub-agent (`ff:ff-diagnose` in Claude Code, `ff_diagnose` in Codex; elsewhere a read-only sub-agent with the same inputs) read the card, the acceptance output, and the diff and name the cause. Then dispatch the same executor again with that diagnosis on the card. Change executor only after a provider limit. At most 3 attempts; then hold the task and say why.
+If a dispatched task fails, do not retry blind. Have the read-only `ff-diagnose` sub-agent (`ff:ff-diagnose` in Claude Code, `ff_diagnose` in Codex, `ff-diagnose` in Antigravity; elsewhere a read-only sub-agent with the same inputs) read the card, the acceptance output, and the diff and name the cause. Then dispatch the same executor again with that diagnosis on the card. Change executor only after a provider limit. At most 3 attempts; then hold the task and say why.
 
 ## 4. Audit
 

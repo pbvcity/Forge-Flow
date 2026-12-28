@@ -2,7 +2,7 @@ import { readConfig } from './config.mjs';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { followupLine, localDate, readFollowups } from './followups.mjs';
 import { latestRun, runIsLive } from './run.mjs';
 import { jsonFile } from './fsx.mjs';
@@ -179,6 +179,44 @@ export function attended(payload, env = process.env) {
     if (source !== undefined) return typeof source === 'string' && source !== 'exec';
   }
   return true;
+}
+
+export function agyAttended(payload, env = process.env) {
+  if (env.FF_CHILD || payload?.agentId) return false;
+  const root = payload?.rootConversationId || env.ANTIGRAVITY_ROOT_CONVERSATION_ID;
+  const conversation = payload?.conversationId || env.ANTIGRAVITY_CONVERSATION_ID;
+  return !root || !conversation || conversation === root;
+}
+
+function* agySteps(path) {
+  let lines;
+  try { lines = readFileSync(path, 'utf8').split('\n'); } catch { return; }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trim()) continue;
+    try { yield JSON.parse(lines[i]); }
+    catch { return; }
+  }
+}
+
+const agyTurnBoundary = entry => entry?.type === 'USER_INPUT' || entry?.type === 'SYSTEM_MESSAGE'
+  || entry?.source === 'USER' || (typeof entry?.source === 'string' && entry.source.startsWith('USER_'));
+
+export function agyLastReply(transcriptPath) {
+  if (!transcriptPath) return '';
+  for (const entry of agySteps(transcriptPath)) {
+    // Never carry a completion marker across a user turn or a system wakeup.
+    if (agyTurnBoundary(entry)) return '';
+    if (entry?.source !== 'MODEL' || entry.type !== 'PLANNER_RESPONSE' || typeof entry.content !== 'string' || !entry.content) continue;
+    if (Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content') && entry.step_index !== undefined) {
+      for (const full of agySteps(join(dirname(transcriptPath), 'transcript_full.jsonl'))) {
+        if (full?.type === 'PLANNER_RESPONSE' && full.step_index === entry.step_index && typeof full.content === 'string') {
+          return full.content;
+        }
+      }
+    }
+    return entry.content;
+  }
+  return '';
 }
 
 // A turn ending says nothing about whether the work is done, so only the model's own marker in its final reply sends a notice.

@@ -138,7 +138,7 @@ export async function status(cwd = process.cwd(), args = []) {
 }
 
 export function workerPrompt(card, builder, root, cwd, config) {
-  const profile = ['generic', 'gpt', 'claude'].includes(builder.profile) ? builder.profile : 'generic';
+  const profile = ['generic', 'gpt', 'claude', 'gemini'].includes(builder.profile) ? builder.profile : 'generic';
   const own = read(resolve(cwd, config.playbook.replace(/^~(?=[/\\]|$)/, () => homedir())));
   const profileText = read(join(root, 'playbook/executors', `${profile}.md`))
     .replaceAll('`DECISIONS.md`', '`' + relative(cwd, planningFile(cwd, config, 'DECISIONS.md')) + '`');
@@ -163,7 +163,7 @@ export async function attempt({ builder, prompt, commands, cwd, dir, minutes, on
   write('stderr.txt', worker.stderr);
   const report = read(reportFile);
   const result = { report, idleTimedOut: worker.idleTimedOut, acceptance: [], durationMs: worker.durationMs, treeUnconfirmed: worker.timedOut && worker.killedTree !== true, pid: worker.pid };
-  const blocked = (report || worker.stdout).match(/^\s*BLOCKED:\s*(.+)$/im)?.[1];
+  const blocked = (report || worker.stdout).match(/^\s*(?:\*\*)?BLOCKED(?:\*\*)?[ \t]*[:：][ \t]*(?:\*\*)?\s*(.+?)(?:\*\*)?[ \t]*$/im)?.[1];
   if (worker.exitCode !== 0 || worker.timedOut || worker.error) {
     const said = `${worker.stderr}\n${worker.stdout.slice(-8192)}`;
     const limited = !worker.timedOut && !blocked && providerLimit.test(`${worker.stderr.slice(-2048)}\n${worker.stdout.slice(-500)}`);

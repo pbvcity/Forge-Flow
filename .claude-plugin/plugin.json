@@ -1,10 +1,14 @@
 {
   "name": "ff",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "description": "Forge Flow: engineering workflow for coding agents.",
   "author": {
     "name": "pbvcity"
   },
   "license": "MIT",
+  "agents": [
+    "./claude-agents/ff-review.md",
+    "./claude-agents/ff-diagnose.md"
+  ],
   "hooks": "./hooks/claude-hooks.json"
 }

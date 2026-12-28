@@ -42,7 +42,7 @@ Not doing: <what is out of scope, and optional items left out>
   Shared: <port, database, or service it needs alone, if any>
   Depends: <task IDs, or none>
   Risk: <tier, when it differs from the plan>
-  Executor: <optional executor name or pi:vendor/model:effort>
+  Executor: <optional executor name, agy:<model>[:<effort>], codex:<family>, or pi:vendor/model:effort>
 
 ## Needs a person
 

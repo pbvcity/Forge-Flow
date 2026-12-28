@@ -57,7 +57,7 @@ If `ff run` is missing or fails, do not block. Work through the tasks here, in o
 
 - Environment flake: retry once, unchanged.
 - Tool problem: fix it once.
-- Product defect: have the read-only `ff-diagnose` sub-agent (`ff:ff-diagnose` in Claude Code, `ff_diagnose` in Codex) name the cause from the task, the acceptance output, and the diff, then let the same executor fix once with that diagnosis. When the cause stays unclear or the same premise has failed twice, stop that task, record the premise and the evidence in `PLAN.md`, and go on with tasks that do not depend on it.
+- Product defect: have the read-only `ff-diagnose` sub-agent (`ff:ff-diagnose` in Claude Code, `ff_diagnose` in Codex, `ff-diagnose` in Antigravity) name the cause from the task, the acceptance output, and the diff, then let the same executor fix once with that diagnosis. When the cause stays unclear or the same premise has failed twice, stop that task, record the premise and the evidence in `PLAN.md`, and go on with tasks that do not depend on it.
 - Provider limit: switch to `roles.fallback` when it is set, otherwise wait. A failed attempt never changes the executor.
 - Unsafe action or a stop from "When to stop": skip that task, record it, continue with the rest.
 

@@ -8,7 +8,7 @@ If the project has its own UI skill or design rules, they come first. A product 
 
 ## See it
 
-- Look at the real render at a desktop width and a phone width. Use a browser tool if you have one.
+- Look at the real render at a desktop width and a phone width. Use the host's browser sub-agent or browser tool (such as Antigravity's built-in `browser` sub-agent) when available.
 - With no way to see it, write `not seen rendered` in the report. Do not imply a pass.
 - Look at every page you changed, not one sample. Shared styles reach further than the diff suggests.
 - Check the production build as well as the dev server. Bundling, strict compilation, and server rendering fail only there.

@@ -149,6 +149,28 @@ export function claudeExecutorArgs(args) {
   return { kept, settings };
 }
 
+export const agyReadOnlySettings = {
+  toolPermission: 'request-review',
+  permissions: {
+    deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)', 'read_url(*)'],
+  },
+};
+
+export function agyExecutorArgs(args) {
+  const kept = [];
+  const values = ['--model', '-m', '--effort', '--print-timeout'];
+  for (let i = 0; i < args.length; i++) {
+    const arg = String(args[i]);
+    if (arg === '--') break;
+    if (arg === '--no-server' || arg === '--disable-slash-commands') kept.push(arg);
+    else if (values.includes(arg.split('=')[0])) {
+      if (arg.includes('=')) kept.push(arg);
+      else if (i + 1 < args.length && !String(args[i + 1]).startsWith('-')) kept.push(arg, String(args[++i]));
+    }
+  }
+  return kept;
+}
+
 // Claude Code's built-in read-only command set runs without rules, dontAsk denies anything else,
 // and --restricted keeps user and project settings (including allow rules and bypass modes) out.
 export const claudeReviewArgs = ['--restricted', '--tools', 'Read,Grep,Glob,Bash', '--permission-mode', 'dontAsk', '--strict-mcp-config'];
@@ -167,7 +189,7 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
     ? `executor ${member} is defined in the project's .ff/config.json; reviewers only run executors from ~/.ff/config.json. Move it there to use it.`
     : `No executor configured for reviewer ${member}` };
   const template = Array.isArray(resolved.cmd) ? { command: resolved.cmd[0], args: resolved.cmd.slice(1) } : commandTemplate(resolved.cmd);
-  let extra, restricted = false, claudeSettings;
+  let extra, restricted = false, claudeSettings, agySettings;
   if (member.startsWith('opencode:')) extra = ['--agent', 'ff-review'];
   else if (member.startsWith('pi:')) extra = piReviewArgs;
   else if (resolved.reviewArgs !== undefined) {
@@ -176,6 +198,14 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
       const parsed = commandTemplate(String(resolved.reviewArgs));
       extra = parsed.command ? [parsed.command, ...parsed.args] : [];
     }
+  }
+  else if (/^agy(?:\.(?:cmd|exe|bat))?$/i.test(basename(template.command))) {
+    template.args = agyExecutorArgs(template.args);
+    extra = [];
+    if (!template.args.includes('--no-server')) extra.push('--no-server');
+    extra.push('--input-format', 'text', '--output-format', 'text');
+    if (!template.args.includes('--disable-slash-commands')) extra.push('--disable-slash-commands');
+    agySettings = agyReadOnlySettings;
   }
   else if (/^codex(?:\.(?:cmd|exe|bat))?$/i.test(basename(template.command))) {
     template.args = removeArgs(template.args, ['--sandbox', '-s'], ['--full-auto', '--dangerously-bypass-approvals-and-sandbox']);
@@ -208,7 +238,7 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
     description: 'Read-only Forge Flow reviewer', mode: 'primary',
     permission: { '*': 'deny', read: 'allow', grep: 'allow', glob: 'allow', list: 'allow' },
   } } }) } : undefined;
-  return { command: template.command, args: argv, env, restricted, claudeSettings, promptFile: resolved.promptFile, idleMinutes: resolved.idleMinutes, family: resolved.family, model: member.startsWith('pi:') ? member.slice(3) : model ?? 'unspecified (executor default)' };
+  return { command: template.command, args: argv, env, restricted, claudeSettings, agySettings, promptFile: resolved.promptFile, idleMinutes: resolved.idleMinutes, family: resolved.family, model: member.startsWith('pi:') ? member.slice(3) : model ?? 'unspecified (executor default)' };
 }
 
 export function prepareReviewerPrompt(executor, prompt, cwd, promptPath) {
@@ -307,11 +337,12 @@ export async function runReadOnly(config, member, prompt, cwd, { timeoutMs, prom
     const executor = resolveReviewer(config, member, { legacyClaude, cwd });
     if (executor.note) return { executor };
     // The picked settings can hold credentials, so they go in a private temporary file, not on the command line or in summary.json.
-    const settingsDir = executor.claudeSettings ? mkdtempSync(join(systemTemp(), 'ff-claude-settings-')) : undefined;
+    const settings = executor.claudeSettings ?? executor.agySettings;
+    const settingsDir = settings ? mkdtempSync(join(systemTemp(), 'ff-review-settings-')) : undefined;
     try {
       if (settingsDir) {
         const file = join(settingsDir, 'settings.json');
-        writeFileSync(file, JSON.stringify(executor.claudeSettings), { mode: 0o600 });
+        writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
         executor.args.push('--settings', file);
       }
       const input = prepareReviewerPrompt(executor, prompt, cwd, promptPath);

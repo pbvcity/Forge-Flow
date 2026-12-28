@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 
 export function isAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return 'unknown';
@@ -25,10 +25,11 @@ export function withToolDirs(env = process.env, home = homedir(), platform = pro
 }
 
 function toolDirs(env, home, platform) {
-  const dirs = [env.NVM_BIN, env.VOLTA_HOME && join(env.VOLTA_HOME, 'bin'), join(home, '.volta', 'bin'), join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'), join(home, '.bun', 'bin'), join(home, '.cargo', 'bin')];
+  const dirs = [env.NVM_BIN, env.VOLTA_HOME && join(env.VOLTA_HOME, 'bin'), join(home, '.volta', 'bin'), join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'), join(home, '.bun', 'bin'), join(home, '.cargo', 'bin'), join(home, '.gemini', 'antigravity', 'bin'), join(home, '.gemini', 'bin')];
   if (platform === 'win32') {
-    dirs.push(env.APPDATA && join(env.APPDATA, 'npm'), env.NVM_SYMLINK, env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'pnpm'), join(home, 'scoop', 'shims'));
+    dirs.push(env.APPDATA && join(env.APPDATA, 'npm'), env.NVM_SYMLINK, env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'pnpm'), join(home, 'scoop', 'shims'), env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'agy', 'bin'));
   } else {
+    if (platform === 'darwin') dirs.push(join(home, 'Library', 'Application Support', 'Antigravity', 'bin'));
     dirs.push(newestNvm(home), join(home, '.local', 'share', 'pnpm'), '/opt/homebrew/bin', '/usr/local/bin');
   }
   return dirs;
@@ -113,7 +114,7 @@ export function runProcess(command, args = [], options = {}) {
     let outputTruncated = false;
     let idleTimedOut = false, timedOut = false, reason = null, killedTree = false, error = null;
     const env = { ...withToolDirs(options.env ?? process.env), FF_CHILD: '1' };
-    for (const key of Object.keys(env)) if (/^(CLAUDECODE|CODEX_SANDBOX|CODEX_THREAD_ID)$/i.test(key)) delete env[key];
+    for (const key of Object.keys(env)) if (/^(CLAUDECODE|CODEX_SANDBOX|CODEX_THREAD_ID|ANTIGRAVITY_AGENT|ANTIGRAVITY_LS_ADDRESS|ANTIGRAVITY_CSRF_TOKEN|ANTIGRAVITY_CONVERSATION_ID|ANTIGRAVITY_ROOT_CONVERSATION_ID|ANTIGRAVITY_TRAJECTORY_ID|ANTIGRAVITY_SOURCE_METADATA)$/i.test(key)) delete env[key];
     const finish = (exitCode = null, signal = null) => {
       if (finished || terminating) return;
       finished = true;
@@ -158,6 +159,10 @@ export function runProcess(command, args = [], options = {}) {
     };
     try {
       const prepared = prepareSpawn(command, args, env, options.cwd);
+      // Codex's macOS Seatbelt adds TMPDIR as a writable root and refuses symlink components such as ff's short link.
+      if (process.platform === 'darwin' && /^codex$/i.test(basename(prepared.command))) {
+        for (const key of ['TEMP', 'TMP', 'TMPDIR']) if (env[key]) try { env[key] = realpathSync.native(env[key]); } catch {}
+      }
       child = spawn(prepared.command, prepared.args, { ...prepared, cwd: options.cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
       child.on('error', err => { error = err.message; finish(); });
       child.on('close', (code, signal) => finish(code, signal));
