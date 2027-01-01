@@ -36,7 +36,8 @@ function parseArgs(args) {
 
 export async function council(args, cwd = process.cwd()) {
   const options = parseArgs(args);
-  const prompt = redactSecrets(instructions + readFileSync(resolve(cwd, options.file), 'utf8'));
+  const questionPath = resolve(cwd, options.file);
+  const prompt = redactSecrets(instructions + readFileSync(questionPath, 'utf8'));
   const { config } = readConfig(cwd);
   const configured = options.members.length ? options.members : config.review.panel?.length ? config.review.panel : [config.roles.reviewer, config.roles.second];
   const members = [...new Set(configured.filter(member => member && member !== 'host'))];
@@ -44,7 +45,7 @@ export async function council(args, cwd = process.cwd()) {
   await excludeGitEntries(cwd, ['**/.ff/councils/']);
   const dir = join(cwd, '.ff/councils', newId());
   const answers = await Promise.all(members.map((member, index) => (async () => {
-    const { executor, result, fallback } = await runReadOnly(config, member, prompt, cwd, { timeoutMs: options.minutes * 60000, promptPath: join(dir, `${index + 1}-prompt.md`) });
+    const { executor, result, fallback } = await runReadOnly(config, member, prompt, cwd, { timeoutMs: options.minutes * 60000, promptPath: join(dir, `${index + 1}-prompt.md`), readPaths: [questionPath] });
     if (executor.note) return { member, status: 'absent', note: executor.note };
     const answered = result.exitCode === 0 && !result.timedOut && !result.error && !result.signal && !(executor.promptFile && missingOpencodeAgent(result.stderr)) && result.stdout.trim();
     const auth = !answered && (authFailure(result.stderr.slice(-2000)) || (result.exitCode !== null && result.exitCode !== 0 && result.stdout.length < 2000 ? authFailure(result.stdout) : ''));

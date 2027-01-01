@@ -1,6 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__FF_PROJECT__ board</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="ff-board-version" content="10">
+<meta name="ff-board-version" content="11">
 <style>
 /* Layout: zones are panels side by side across the canvas on wide screens (Blocking first and widest);
    below 720px a tab bar switches between them. Card detail opens as a side drawer, full screen on phones.
@@ -372,6 +377,8 @@ textarea.grow { min-height: var(--height-md); resize: none; overflow: hidden; fi
 .z-blocking { --zc: var(--error); } .z-confirm { --zc: var(--primary); } .z-fyi { --zc: var(--teal); } .z-broadcast { --zc: var(--indigo); } .z-handled { --zc: var(--text-tertiary); }
 @media (forced-colors: active) { .panel, .card, .compose, .item, .opt, .tag, .count { border: 1px solid CanvasText; } .tab[aria-selected="true"]::after { background: Highlight; } }
 </style>
+</head>
+<body>
 <div id="app"><div class="wrap"><p class="note">Loading the board…</p></div></div>
 
 <script id="ff-board-logic">
@@ -396,6 +403,8 @@ const FFBoard = (() => {
       yes: 'Yes', no: 'No', ack: 'Got it', yourAnswer: 'Your answer', waiting: 'Sent. The agent picks it up on its next check.',
       compose: 'Write to sessions', composeHint: 'Everyone listed sees this the next time they check the board.',
       to: 'To', post: 'Post', posted: 'Posted.', writeFailed: 'Could not save. Check your connection and try again.',
+      conflict: 'This card changed elsewhere — review the latest state and try again.',
+      conflictKeep: 'Submit my draft anyway', conflictReload: 'Load latest answer',
       full: 'The board is full. Ask an agent to clear handled cards.', ref: 'Source', withdrawnNote: 'The agent withdrew this card.',
       'tab.blocking': 'Blocking', 'tab.confirm': 'To confirm', 'tab.fyi': 'FYI', 'tab.broadcast': 'Broadcasts', 'tab.handled': 'Handled',
       'hint.handled': 'Closed cards, newest first.', 'empty.blocking': 'Nothing is blocked.',
@@ -426,6 +435,8 @@ const FFBoard = (() => {
       yes: '是', no: '否', ack: '知道了', yourAnswer: '你的回复', waiting: '已提交，agent 下次查看时会读到。',
       compose: '发给会话', composeHint: '选中的会话下次查看看板时会看到。',
       to: '发给', post: '发出', posted: '已发出。', writeFailed: '保存失败。请检查网络后重试。',
+      conflict: '卡片已在别处更新，请核对最新内容后再试。',
+      conflictKeep: '仍按我的草稿覆盖', conflictReload: '载入最新回复',
       full: '看板已满，请让 agent 清理已处理的卡片。', ref: '来源', withdrawnNote: 'agent 已撤回这张卡。',
       'tab.blocking': '阻塞', 'tab.confirm': '待确认', 'tab.fyi': '知会', 'tab.broadcast': '广播', 'tab.handled': '已处理',
       'hint.handled': '已关闭的卡片，最新的在前。', 'empty.blocking': '没有被阻塞的工作。',
@@ -824,7 +835,225 @@ const FFBoard = (() => {
     return card.items.filter(item => !reply?.answers?.[item.id]);
   }
 
-  return { ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, readOnlyItems, waits, nextHistory, roundDraft, conversation, hasNewAnswer, followUps, markdown, plain, h };
+  // Adapts Stream's zero-container window.fact.db ({ get, query, set, delete, batch }, me) to the
+  // board's snapshot + write contract, coalescing reads and submitting replies + card status atomically.
+  function createFactDbAdapter(fact, {
+    pollMs = 15000,
+    doc = typeof document !== 'undefined' ? document : null,
+    win = typeof window !== 'undefined' ? window : null,
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+  } = {}) {
+    if (!fact?.db) return null;
+    const rows = new Map();
+    const colSubs = new Map();
+    const docSubs = new Map();
+    const mapSig = map => [...map.keys()].sort().map(k => `${k}@${map.get(k).version}`).join('\n');
+    let syncing = null, syncingGen = -1, writeGen = 0, timer = null, stopped = false, idleCount = 0, prevSig = null;
+
+    const mapError = err => {
+      const wrapped = new Error(err?.message || 'Fact db request failed');
+      wrapped.status = err?.status;
+      if (wrapped.status === 403) wrapped.code = 'invalid_argument';
+      else if (wrapped.status === 413) wrapped.code = 'quota_exceeded';
+      else if (wrapped.status === 409) wrapped.code = 'conflict';
+      return wrapped;
+    };
+
+    function notify() {
+      let changed = false;
+      for (const [name, subs] of colSubs) {
+        const prefix = `${name}/`, docs = [], sigParts = [];
+        for (const [key, row] of rows) {
+          if (!key.startsWith(prefix)) continue;
+          const id = key.slice(prefix.length);
+          if (!id || (name !== 'sessions' && id.includes('/'))) continue;
+          docs.push({ id, version: row.version, data: () => row.value });
+          sigParts.push(`${id}@${row.version}`);
+        }
+        const sig = sigParts.join(',');
+        for (const sub of subs) {
+          if (sub.sig === sig) continue;
+          sub.sig = sig;
+          changed = true;
+          sub.cb({ docs, metadata: { fromCache: false } });
+        }
+      }
+      for (const [path, subs] of docSubs) {
+        const row = rows.get(path);
+        const sig = row ? String(row.version) : 'none';
+        for (const sub of subs) {
+          if (sub.sig === sig) continue;
+          sub.sig = sig;
+          changed = true;
+          sub.cb({ exists: Boolean(row), version: row?.version ?? 0, data: () => row ? row.value : undefined, metadata: { fromCache: false } });
+        }
+      }
+      return changed;
+    }
+
+    function refresh() {
+      if (syncing && syncingGen === writeGen) return syncing;
+      const gen = writeGen;
+      syncingGen = gen;
+      const settled = (async () => {
+        try {
+          const next = new Map();
+          let cursor;
+          for (let page = 0; page < 200; page++) {
+            const res = await fact.db.query({ limit: 500, ...(cursor ? { cursor } : {}) });
+            for (const item of res?.items || []) {
+              if (item && typeof item.key === 'string') next.set(item.key, { value: item.value, version: item.version });
+            }
+            if (!res?.nextCursor) break;
+            cursor = res.nextCursor;
+          }
+          if (gen !== writeGen) return;
+          const nextSig = mapSig(next);
+          const dataChanged = nextSig !== prevSig;
+          prevSig = nextSig;
+          rows.clear();
+          for (const [k, v] of next) rows.set(k, v);
+          const notified = notify();
+          if (dataChanged || notified) idleCount = 0;
+          else idleCount++;
+        } catch (err) {
+          const mapped = mapError(err);
+          for (const subs of colSubs.values()) for (const sub of subs) if (sub.sig === null) sub.fail?.(mapped);
+          for (const subs of docSubs.values()) for (const sub of subs) if (sub.sig === null) sub.fail?.(mapped);
+        } finally { if (syncing === settled) syncing = null; }
+      })();
+      syncing = settled;
+      return settled;
+    }
+
+    const nextDelay = () => pollMs * (idleCount >= 8 ? 4 : idleCount >= 4 ? 2 : 1);
+
+    function arm() {
+      if (stopped || pollMs <= 0) return;
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(async () => {
+        timer = null;
+        if (stopped) return;
+        try {
+          if (!doc || doc.visibilityState !== 'hidden') await refresh();
+        } finally {
+          arm();
+        }
+      }, nextDelay());
+    }
+
+    function schedule() {
+      if (timer === null) arm();
+    }
+
+    const onWake = () => {
+      idleCount = 0;
+      if (!doc || doc.visibilityState !== 'hidden') {
+        if (timer !== null) arm();
+        refresh();
+      }
+    };
+    doc?.addEventListener?.('visibilitychange', onWake);
+    win?.addEventListener?.('focus', onWake);
+
+    async function writeOps(ops) {
+      writeGen++;
+      try {
+        const written = await fact.db.batch(ops);
+        writeGen++;
+        const items = Array.isArray(written) ? written : (written?.docs || []);
+        for (const item of items) {
+          if (item && typeof item.key === 'string') rows.set(item.key, { value: item.value, version: item.version });
+        }
+        for (const op of ops) if (op.delete) rows.delete(op.key);
+        prevSig = mapSig(rows);
+        idleCount = 0;
+        if (timer !== null) arm();
+        notify();
+        return written;
+      } catch (err) {
+        writeGen++;
+        if (err?.status === 409) await refresh();
+        throw mapError(err);
+      }
+    }
+
+    return {
+      checkViewer: async () => { try { return await fact.me?.() ?? null; } catch { return null; } },
+      docVersion: key => rows.get(key)?.version ?? null,
+      refresh,
+      stop: () => {
+        stopped = true;
+        if (timer !== null) { clearTimer(timer); timer = null; }
+        doc?.removeEventListener?.('visibilitychange', onWake);
+        win?.removeEventListener?.('focus', onWake);
+      },
+      batchAnswer: async (cardId, reply, patch, expected = null) => {
+        const cardKey = `cards/${cardId}`, replyKey = `replies/${cardId}`;
+        let cardIfVersion = Number.isInteger(expected?.cardVersion) && expected.cardVersion > 0 ? expected.cardVersion : undefined;
+        if (cardIfVersion === undefined) {
+          let cur = rows.get(cardKey);
+          if (!cur) {
+            const fetched = await fact.db.get(cardKey);
+            if (fetched) cur = { value: fetched.value, version: fetched.version };
+          }
+          if (!cur) { const e = new Error('Card not found'); e.status = 404; throw mapError(e); }
+          cardIfVersion = cur.version;
+        }
+        const replyIfVersion = Number.isInteger(expected?.replyVersion) && expected.replyVersion >= 0 ? expected.replyVersion : undefined;
+        return writeOps([
+          { key: replyKey, value: reply, ...(replyIfVersion !== undefined ? { ifVersion: replyIfVersion } : {}) },
+          { key: cardKey, value: patch, merge: true, ifVersion: cardIfVersion },
+        ]);
+      },
+      collection(name) {
+        return {
+          onSnapshot(cb, fail) {
+            const sub = { cb, fail, sig: null };
+            let set = colSubs.get(name);
+            if (!set) { set = new Set(); colSubs.set(name, set); }
+            set.add(sub);
+            schedule();
+            refresh();
+            return () => set.delete(sub);
+          },
+          doc(id) {
+            const key = `${name}/${id}`;
+            return {
+              set: data => {
+                const cur = rows.get(key);
+                return writeOps([{ key, value: data, ...(cur ? { ifVersion: cur.version } : {}) }]);
+              },
+              update: async patch => {
+                let cur = rows.get(key);
+                if (!cur) {
+                  const fetched = await fact.db.get(key);
+                  if (fetched) cur = { value: fetched.value, version: fetched.version };
+                }
+                return writeOps([{ key, value: patch, merge: true, ...(cur ? { ifVersion: cur.version } : {}) }]);
+              },
+            };
+          },
+        };
+      },
+      doc(path) {
+        return {
+          onSnapshot(cb, fail) {
+            const sub = { cb, fail, sig: null };
+            let set = docSubs.get(path);
+            if (!set) { set = new Set(); docSubs.set(path, set); }
+            set.add(sub);
+            schedule();
+            refresh();
+            return () => set.delete(sub);
+          },
+        };
+      },
+    };
+  }
+
+  return { createFactDbAdapter, ZONES, PANELS, STRINGS, langOf, t, normalizeCard, group, compare, splitByWaiting, visibleSlice, PANEL_LIMIT, BATCH, KEEP_MAX, filterCards, nextCount, windowStart, defaultTab, tabAfter, sessionNames, acceptedValue, buildReply, provisionalDraft, cardId, buildBroadcast, senderLabel, dueLabel, resolveLang, shortTime, normalizeProgress, runLabel, readOnlyItems, waits, nextHistory, roundDraft, conversation, hasNewAnswer, followUps, markdown, plain, h };
 })();
 globalThis.FFBoard = FFBoard;
 </script>
@@ -894,7 +1123,18 @@ globalThis.FFBoard = FFBoard;
   document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (state.openId) closeCard(); else if (state.drawer) closeDrawer(); });
 
   const cards = () => [...state.cards.values()];
-  const draftOf = id => (state.drafts[id] ||= { note: '', answers: {} });
+  const baseVersions = id => state.db?.docVersion ? {
+    baseCardVersion: state.db.docVersion(`cards/${id}`) ?? undefined,
+    baseReplyVersion: state.db.docVersion(`replies/${id}`) ?? 0,
+  } : {};
+  const draftOf = id => {
+    const existing = state.drafts[id];
+    if (existing) {
+      if (existing.baseCardVersion === undefined && state.db?.docVersion) Object.assign(existing, baseVersions(id));
+      return existing;
+    }
+    return (state.drafts[id] = { note: '', answers: {}, ...baseVersions(id) });
+  };
 
   function openCard(id) {
     // Pin the tab the card was opened from, so answering it does not move the phone view to another zone.
@@ -902,8 +1142,10 @@ globalThis.FFBoard = FFBoard;
     if (card && !state.tab) state.tab = card.status === 'done' || card.status === 'withdrawn' ? 'handled' : card.zone;
     // A card with a new answer opens on a fresh round, never on the draft of the round just sent.
     const round = card?.thread.at(-1)?.at || '';
-    if (card?.status === 'replied' && state.drafts[id]?.round !== round) state.drafts[id] = { ...B.roundDraft(card, state.replies.get(id)), round };
-    state.openId = id; state.error = ''; state.focus = 'sheet-back'; render();
+    if (card?.status === 'replied' && state.drafts[id]?.round !== round && !state.drafts[id]?.conflicted) {
+      state.drafts[id] = { ...B.roundDraft(card, state.replies.get(id)), round, ...baseVersions(id) };
+    } else draftOf(id);
+    state.openId = id; state.error = state.drafts[id]?.conflicted ? 'conflict' : ''; state.focus = 'sheet-back'; render();
   }
   function closeCard() {
     // A focused field defers redraws; let go of it so the drawer closes now. The draft stays in state.
@@ -1220,6 +1462,21 @@ globalThis.FFBoard = FFBoard;
       h('label', { for: `card-note-${card.id}`, class: 'label' }, T('cardNote')),
       h('textarea', { id: `card-note-${card.id}`, class: 'card-note', placeholder: ' ', value: draft.note, on: { input: e => { draft.note = e.target.value; } } }),
       askBox(`card-ask-${card.id}`, T('askCard'), Boolean(draft.ask), checked => { draft.ask = checked; })];
+    const isConflict = state.error === 'conflict' || Boolean(draft.conflicted);
+    const errorKey = state.error || (draft.conflicted ? 'conflict' : '');
+    const errorView = () => errorKey ? h('div', { class: 'error', role: 'alert' },
+      h('span', null, T(errorKey)),
+      isConflict ? h('div', { class: 'row' },
+        h('button', { class: 'btn secondary', id: 'conflict-reload', type: 'button', on: { click: () => {
+          state.drafts[card.id] = reply && card.status === 'answered'
+            ? { note: reply.note || '', ask: Boolean(reply.ask), answers: structuredClone(reply.answers || {}), ...baseVersions(card.id) }
+            : { ...B.roundDraft(card, reply), round: card.thread.at(-1)?.at || '', ...baseVersions(card.id) };
+          state.error = ''; render();
+        } } }, T('conflictReload')),
+        h('button', { class: 'btn secondary', id: 'conflict-keep', type: 'button', on: { click: () => {
+          Object.assign(draft, baseVersions(card.id), { conflicted: false });
+          state.error = ''; render();
+        } } }, T('conflictKeep'))) : null) : null;
     return h('div', { class: `sheet z-${card.zone}` },
       h('div', { class: 'scrim', 'aria-hidden': 'true', on: { click: closeCard } }),
       h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
@@ -1243,7 +1500,7 @@ globalThis.FFBoard = FFBoard;
             detailView(card, item),
             threadView(card, reply, item.id))),
           card.status === 'withdrawn' ? h('p', { class: 'notice' }, T('withdrawnNote')) : null,
-          reply && !editable ? replyView(card, reply) : null,
+          reply && (!editable || isConflict) ? replyView(card, reply) : null,
           later.length ? h('div', { class: 'later' }, h('div', { class: 'label' }, T('followUps')),
             later.map(next => h('button', { class: 'card', type: 'button', on: { click: () => openCard(next.id) } },
               h('span', { class: 'card-top' }, h('span', { class: 'title' }, next.title), statusTag(next))))) : null,
@@ -1251,16 +1508,16 @@ globalThis.FFBoard = FFBoard;
             card.items.some(i => i.provisional) ? h('div', { class: 'row' }, h('button', { class: 'btn secondary', id: 'use-provisional', type: 'button', on: { click: () => { state.drafts[card.id] = B.provisionalDraft(card, draft); render(); } } }, T('useProvisional'))) : null,
             card.items.map(item => itemView(card, item, draft, false, reply)),
             cardNote(),
-            state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
+            errorView(),
             h('div', { class: 'row actions' },
               h('button', { class: 'btn primary', id: 'answer-send', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'accept') } }, T('send')),
               h('button', { class: 'btn secondary', id: 'answer-reject', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'reject') } }, T('sendBack')))] : null,
           editable && !asks ? [
             cardNote(),
-            state.error ? h('p', { class: 'error', role: 'alert' }, T(state.error)) : null,
+            errorView(),
             h('div', { class: 'row actions' }, h('button', { class: 'btn primary', id: 'answer-read', type: 'button', disabled: state.busy, on: { click: () => answer(card, 'ack') } }, T(card.status === 'replied' ? 'understood' : 'read')))] : null,
           !editable && reply && card.status === 'answered' && !state.readOnly && state.db ? h('div', { class: 'row' },
-            h('button', { class: 'btn secondary', id: 'answer-change', type: 'button', on: { click: () => { state.editing.add(card.id); state.drafts[card.id] = { note: reply.note || '', ask: Boolean(reply.ask), answers: structuredClone(reply.answers || {}) }; render(); } } }, T('change'))) : null)));
+            h('button', { class: 'btn secondary', id: 'answer-change', type: 'button', on: { click: () => { state.editing.add(card.id); state.drafts[card.id] = { note: reply.note || '', ask: Boolean(reply.ask), answers: structuredClone(reply.answers || {}), ...baseVersions(card.id) }; render(); } } }, T('change'))) : null)));
   }
 
   function replyView(card, reply) {
@@ -1348,20 +1605,31 @@ globalThis.FFBoard = FFBoard;
 
   function failed(error) {
     if (error?.code === 'invalid_argument') state.readOnly = true;
-    state.error = error?.code === 'quota_exceeded' ? 'full' : 'writeFailed';
+    state.error = error?.code === 'quota_exceeded' ? 'full' : error?.code === 'conflict' ? 'conflict' : 'writeFailed';
   }
 
   async function answer(card, verdict) {
     if (state.busy) return;
-    const built = B.buildReply(card, state.drafts[card.id], verdict, new Date().toISOString(), state.replies.get(card.id));
+    const draft = state.drafts[card.id];
+    const built = B.buildReply(card, draft, verdict, new Date().toISOString(), state.replies.get(card.id));
     if (!built.ok) { state.error = built.error; render(); return; }
     state.busy = true; state.error = ''; render();
     try {
-      await state.db.collection('replies').doc(card.id).set(built.reply);
-      await state.db.collection('cards').doc(card.id).update({ status: 'answered', changedAt: built.reply.changedAt });
+      if (state.db.batchAnswer) {
+        await state.db.batchAnswer(card.id, built.reply, { status: 'answered', changedAt: built.reply.changedAt }, {
+          cardVersion: draft?.baseCardVersion,
+          replyVersion: draft?.baseReplyVersion,
+        });
+      } else {
+        await state.db.collection('replies').doc(card.id).set(built.reply);
+        await state.db.collection('cards').doc(card.id).update({ status: 'answered', changedAt: built.reply.changedAt });
+      }
       state.editing.delete(card.id);
       delete state.drafts[card.id];
-    } catch (error) { failed(error); }
+    } catch (error) {
+      failed(error);
+      if (error?.code === 'conflict' && state.drafts[card.id]) state.drafts[card.id].conflicted = true;
+    }
     state.busy = false; render();
   }
 
@@ -1385,9 +1653,12 @@ globalThis.FFBoard = FFBoard;
   async function start() {
     render();
     const timer = setTimeout(() => { if (state.notice === 'loading') { state.notice = 'unreachable'; render(); } }, 10000);
-    const db = await globalThis.claude?.use?.('db');
+    const db = B.createFactDbAdapter(globalThis.fact) || (await globalThis.claude?.use?.('db'));
     if (!db) { clearTimeout(timer); state.notice = 'unavailable'; render(); return; }
     state.db = db;
+    if (db.checkViewer) {
+      db.checkViewer().then(me => { if (me && me.canWriteDb === false) { state.readOnly = true; render(); } });
+    }
     const fail = () => { clearTimeout(timer); state.notice = 'unreachable'; render(); };
     const done = snap => { if (!snap.metadata?.fromCache) clearTimeout(timer); };
     db.collection('cards').onSnapshot(snap => {
@@ -1419,3 +1690,5 @@ globalThis.FFBoard = FFBoard;
   start();
 })();
 </script>
+</body>
+</html>

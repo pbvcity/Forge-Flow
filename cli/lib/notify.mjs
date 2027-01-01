@@ -7,7 +7,7 @@ import { followupLine, localDate, readFollowups } from './followups.mjs';
 import { latestRun, runIsLive } from './run.mjs';
 import { jsonFile } from './fsx.mjs';
 import { isAlive } from './proc.mjs';
-import { boardCounts, boardInfo, postCard } from './board.mjs';
+import { boardCounts, boardInfo, postCard, resolveBoardTool } from './board.mjs';
 
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_DETAIL = 500;
@@ -301,6 +301,11 @@ export function boardReminder(cwd) {
     counts.pending ? `${counts.pending} unsent board ${counts.pending === 1 ? 'card' : 'cards'}` : '',
     counts.replies ? `${counts.replies} board ${counts.replies === 1 ? 'reply' : 'replies'} to handle` : '',
   ].filter(Boolean);
+  let tool = 'claude-artifacts';
+  try { tool = resolveBoardTool(cwd); } catch {}
+  if (tool === 'stream') {
+    return `Forge Flow has ${parts.join(' and ')}. Relay them with the board skill (/ff:board, $ff:board, or /ff-board) in this session when connected to the stream MCP, or from any host session connected to stream MCP.`;
+  }
   return `Forge Flow has ${parts.join(' and ')}. Relay them once from a Claude Code interactive session with the board skill (/ff:board); in any other host, tell the user that a Claude Code session needs to relay them.`;
 }
 

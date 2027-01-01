@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { readConfig } from './config.mjs';
 import { atomicWrite, jsonFile, retryIO } from './fsx.mjs';
 import { excludeGitEntries, projectGitEnv } from './git.mjs';
@@ -52,6 +53,36 @@ export const rootConfig = root => readConfig(root, undefined, () => {}).config;
 export const boardFile = cwd => { const root = boardRoot(cwd); return join(planningDir(root, rootConfig(root)), 'board.json'); };
 export const boardLangs = ['zh', 'en'];
 const langOf = value => value === 'zh' ? 'zh' : 'en';
+const normalizeToolName = value => {
+  const clean = String(value ?? '').trim().toLowerCase();
+  if (clean === 'stream' || clean === 'artifactdata') return clean;
+  if (clean === 'mcp' || clean === 'claude-artifacts') return 'claude-artifacts';
+  return null;
+};
+const inferToolFromUrl = url => {
+  if (typeof url !== 'string' || !url) return null;
+  if (/^https?:\/\/claude\.ai(?:\/|$)/i.test(url)) return 'claude-artifacts';
+  if (/^https?:\/\/f-[a-z0-9]{10,20}\./i.test(url) || /\/facts\/(?:[0-9a-f-]{36}|[a-z0-9]{10,20})(?:[/?#]|$)/i.test(url)) return 'stream';
+  return null;
+};
+export function resolveBoardTool(cwd = process.cwd(), explicit) {
+  if (explicit !== undefined) {
+    const resolved = normalizeToolName(explicit);
+    if (!resolved) throw new Error('--tool needs stream, claude-artifacts, mcp, or artifactdata.');
+    return resolved;
+  }
+  const fromEnv = normalizeToolName(process.env.FF_BOARD_TOOL);
+  if (fromEnv) return fromEnv;
+  const raw = jsonFile(boardFile(cwd));
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const byField = normalizeToolName(raw.tool);
+    if (byField) return byField;
+    const byUrl = inferToolFromUrl(raw.url);
+    if (byUrl) return byUrl;
+  }
+  const root = boardRoot(cwd);
+  return normalizeToolName(rootConfig(root)?.board?.tool) ?? 'stream';
+}
 
 export function boardInfo(cwd = process.cwd()) {
   const value = jsonFile(boardFile(cwd));
@@ -386,7 +417,7 @@ function cardForAnswer(root, id, item) {
   return card;
 }
 
-function cardWithAnswer(cwd, root, card, item, text, from, at, followUp) {
+function cardWithAnswer(cwd, root, card, item, text, from, at, followUp, tool = resolveBoardTool(cwd)) {
   const thread = card.thread ?? [];
   const number = Number(thread.at(-1)?.id.slice(1) ?? 0) + 1;
   const entry = { id: `t${number}`, item, text, ...(followUp ? { card: followUp } : {}), from, at };
@@ -395,7 +426,7 @@ function cardWithAnswer(cwd, root, card, item, text, from, at, followUp) {
   // The remote version is fetched at push time. Allow for a full 16-digit version rounded by Number.
   const version = existsSync(join(boardDir(root, 'sent'), `${card.id}.json`)) ? 1e16 : undefined;
   let dropped = 0;
-  while (writeBytes(slug, setOp(path, boardCardData(updated), version)) > MAX_WRITE_BYTES) {
+  while (writeBytes(slug, setOp(path, boardCardData(updated), version), tool) > MAX_WRITE_BYTES) {
     if (updated.thread.length === 1) throw new Error(`${card.id}: card exceeds the ${MAX_WRITE_BYTES}-byte write limit with only the new thread entry.`);
     updated.thread.shift();
     dropped++;
@@ -495,7 +526,72 @@ function readEntries(path, kind) {
   return entries;
 }
 
+// Finds ranges enclosed by top-level Stream <content-8hex>...</content-8hex> blocks so untrusted
+// summaries, file contents, logs, and JSON notes cannot spoof server-level `内置数据` section headers.
+function enclosedSpans(raw) {
+  const spans = [];
+  const re = /<content-([0-9a-f]{8})>[\s\S]*?<\/content-\1>/g;
+  for (const match of raw.matchAll(re)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+const isInsideSpan = (spans, index) => spans.some(([start, end]) => index >= start && index < end);
+
+function execOutsideSpans(re, raw, spans) {
+  const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+  const globalRe = new RegExp(re.source, flags);
+  for (const match of raw.matchAll(globalRe)) {
+    if (!isInsideSpan(spans, match.index)) return match;
+  }
+  return null;
+}
+
 function queryEntries(text) {
+  const raw = String(text ?? '');
+  const spans = enclosedSpans(raw);
+  if (!execOutsideSpans(/<untrusted-document-[\w-]+/, raw, spans)) {
+    const multiHeader = execOutsideSpans(/^内置数据（[^）]*返回\s*(\d+)\s*条）：[ \t]*\r?\n?/m, raw, spans);
+    if (multiHeader) {
+      const expected = Number(multiHeader[1]);
+      const section = raw.slice(multiHeader.index + multiHeader[0].length);
+      const entries = [];
+      const itemRe = /^-\s+(\S+)\s+\(v(\d+)\):\s+<content-([0-9a-f]{8})>\r?\n?([\s\S]*?)\r?\n?<\/content-\3>[ \t]*(?:\r?\n|$)/gm;
+      let nextCursor = null, lastEnd = 0;
+      for (const match of section.matchAll(itemRe)) {
+        lastEnd = match.index + match[0].length;
+        const [, rawKey, verStr, tag, body] = match;
+        const id = rawKey.replace(/^(?:cards|replies|meta|sessions)\//, '');
+        const source = `${rawKey} (content-${tag})`;
+        try {
+          const data = JSON.parse(body);
+          if (data && typeof data === 'object' && !Array.isArray(data)) entries.push({ source, entry: { id, version: Number(verStr), data } });
+          else entries.push({ source, error: 'not a db_query document' });
+        } catch {
+          entries.push({ source, error: 'not a db_query document' });
+        }
+      }
+      const cursorMatch = /^next_cursor:\s*(.+?)[ \t]*$/m.exec(section.slice(lastEnd));
+      if (cursorMatch) nextCursor = cursorMatch[1];
+      if (entries.length !== expected) {
+        entries.push({ source: 'fact_inspect', error: `expected ${expected} db rows, parsed ${entries.length}` });
+      }
+      return Object.assign(entries, { nextCursor });
+    }
+    const singleMatch = execOutsideSpans(/^内置数据键「([^」]+)」(?:（|\()version:\s*(\d+)\b[^）)]*(?:）|\))[：:]\s*<content-([0-9a-f]{8})>\r?\n?([\s\S]*?)\r?\n?<\/content-\3>/m, raw, spans);
+    if (singleMatch) {
+      const [, rawKey, verStr, tag, body] = singleMatch;
+      const id = rawKey.replace(/^(?:cards|replies|meta|sessions)\//, '');
+      const source = `${rawKey} (content-${tag})`;
+      try {
+        const data = JSON.parse(body);
+        if (data && typeof data === 'object' && !Array.isArray(data)) return [{ source, entry: { id, version: Number(verStr), data } }];
+      } catch {}
+      return [{ source, error: 'not a db_query document' }];
+    }
+    if (execOutsideSpans(/^(?:内置数据键「[^」]+」不存在。|前缀\s*"[^"]*"\s*下没有数据。|内置数据（[^）]*返回\s*0\s*条）。)[ \t]*$/m, raw, spans)) {
+      return [];
+    }
+  }
+
   const entries = [];
   const open = /<untrusted-document-[\w-]+(?:\s+[^>]*)?>/;
   const close = /<\/untrusted-document-[\w-]+>\s*(?:IMPORTANT:.*)?$/;
@@ -683,29 +779,98 @@ export function templateVersion(text = readFileSync(pageTemplate, 'utf8')) {
 const MAX_WRITES = 50;
 const MAX_WRITE_BYTES = 60_000;
 const mcp = (name, args) => ({ tool: `mcp__claude-artifacts__${name}`, args });
+const streamTool = (name, args) => ({ tool: name, args });
 const boardSlug = cwd => boardInfo(cwd)?.url ?? '<board URL>';
-const dbGet = (slug, path) => mcp('db_get', { slug, path });
-const dbQuery = (slug, collection, where, options) =>
-  mcp('db_query', { slug, collection, where: where.map(([field, op, value]) => ({ field, op, value })), ...options });
-const dbWrite = (slug, ops) => mcp('db_write', { slug, ops });
-const writeBytes = (slug, write) => Buffer.byteLength(JSON.stringify(dbWrite(slug, [write])));
+const toStreamOp = op => {
+  const item = { key: op.path };
+  if (op.op === 'delete') item.delete = true;
+  else {
+    item.value = op.data;
+    if (op.op === 'update' || op.op === 'merge') item.merge = true;
+  }
+  if (op.ifVersion !== undefined) item.if_version = op.ifVersion;
+  return item;
+};
+const dbGet = (slug, path, tool = 'claude-artifacts') => tool === 'stream'
+  ? streamTool('fact_inspect', { fact_id: slug, db_key: path, db_only: true })
+  : mcp('db_get', { slug, path });
+const dbKeysQuery = (slug, collection, idField, ids, tool = 'claude-artifacts') => tool === 'stream'
+  ? streamTool('fact_inspect', { fact_id: slug, db_keys: ids.map(id => `${collection}/${id}`), db_only: true })
+  : mcp('db_query', { slug, collection, where: [{ field: idField, op: 'in', value: ids }], limit: Math.min(1000, Math.max(ids.length, 1)) });
+const dbQuery = (slug, collection, where, options = {}, tool = 'claude-artifacts') => tool === 'stream'
+  ? streamTool('fact_inspect', {
+      fact_id: slug,
+      db_prefix: `${collection}/`,
+      db_where: where.map(([field, op, value]) => ({ field, op, value })),
+      ...(options.cursor ? { db_cursor: options.cursor } : {}),
+      ...(options.limit !== undefined ? { limit: Math.min(500, options.limit) } : {}),
+      db_only: true,
+    })
+  : mcp('db_query', { slug, collection, where: where.map(([field, op, value]) => ({ field, op, value })), ...options });
+const dbWrite = (slug, ops, tool = 'claude-artifacts') => tool === 'stream'
+  ? streamTool('fact_publish', { fact_id: slug, db_write: ops.map(toStreamOp) })
+  : mcp('db_write', { slug, ops });
+const writeBytes = (slug, write, tool = 'claude-artifacts') => Buffer.byteLength(JSON.stringify(dbWrite(slug, [write], tool)));
 const setOp = (path, data, ifVersion) => ({ op: 'set', path, data, ...(ifVersion === undefined ? {} : { ifVersion }) });
 
-function writeBatches(slug, ops) {
-  const batches = [], overhead = Buffer.byteLength(JSON.stringify(dbWrite(slug, [])));
-  let batch = dbWrite(slug, []), bytes = overhead;
-  for (const op of ops) {
+function writeBatches(slug, ops, tool = 'claude-artifacts', firstEnvelope = null, slugPad = 0, onOversize = null) {
+  const batches = [];
+  const makeCall = isFirst => isFirst && firstEnvelope ? firstEnvelope([]) : dbWrite(slug, [], tool);
+  const opsList = call => call.args.ops ?? call.args.db_write;
+  const formatOp = op => tool === 'stream' ? toStreamOp(op) : op;
+  let isFirst = true;
+  let batch = makeCall(true), bytes = Buffer.byteLength(JSON.stringify(batch));
+  for (const rawOp of ops) {
+    const op = formatOp(rawOp);
     const size = Buffer.byteLength(JSON.stringify(op));
-    if (batch.args.ops.length === MAX_WRITES || (batch.args.ops.length && bytes + 1 + size > MAX_WRITE_BYTES)) {
+    const list = opsList(batch);
+    let maxBytes = MAX_WRITE_BYTES - (isFirst && firstEnvelope ? 0 : slugPad);
+    if (list.length === MAX_WRITES || (list.length && bytes + 1 + size > maxBytes)) {
       batches.push(batch);
-      batch = dbWrite(slug, []);
-      bytes = overhead;
+      isFirst = false;
+      batch = makeCall(false);
+      bytes = Buffer.byteLength(JSON.stringify(batch));
+      maxBytes = MAX_WRITE_BYTES - slugPad;
     }
-    bytes += size + Number(batch.args.ops.length > 0);
-    batch.args.ops.push(op);
+    if (!opsList(batch).length && bytes + size > maxBytes) {
+      if (onOversize) { onOversize(rawOp, bytes + size, maxBytes); continue; }
+    }
+    const target = opsList(batch);
+    bytes += size + Number(target.length > 0);
+    target.push(op);
   }
-  if (batch.args.ops.length) batches.push(batch);
+  if (opsList(batch).length || (firstEnvelope && !batches.length)) batches.push(batch);
   return batches;
+}
+
+export function packTarGz(files) {
+  const blocks = [];
+  for (const { path, content } of files) {
+    const clean = path.replaceAll('\\', '/').replace(/^\/+/, '');
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    const nameBytes = Buffer.from(clean, 'utf8');
+    if (nameBytes.length > 100) throw new Error(`Tar entry name exceeds 100 bytes: ${clean}`);
+    const header = Buffer.alloc(512, 0);
+    nameBytes.copy(header, 0);
+    const octal = (num, offset, width) => Buffer.from(`${num.toString(8).padStart(width - 1, '0')}\0`, 'ascii').copy(header, offset);
+    octal(0o644, 100, 8);
+    octal(0, 108, 8);
+    octal(0, 116, 8);
+    octal(data.length, 124, 12);
+    octal(Math.floor(Date.now() / 1000), 136, 12);
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30;
+    Buffer.from('ustar\0', 'ascii').copy(header, 257);
+    Buffer.from('00', 'ascii').copy(header, 263);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    Buffer.from(`${sum.toString(8).padStart(6, '0')}\0 `, 'ascii').copy(header, 148);
+    blocks.push(header, data);
+    const pad = (512 - (data.length % 512)) % 512;
+    if (pad) blocks.push(Buffer.alloc(pad, 0));
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return gzipSync(Buffer.concat(blocks), { level: 9 });
 }
 
 // The board link rides along once the project has one; before that the agent adds it.
@@ -714,29 +879,59 @@ const pullDir = root => join(tempDir(root, rootConfig(root)), 'scratch', 'board'
 const escapeHtml = text => String(text).replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
 export const shown = (root, file) => { const path = relative(root, file); return path && !path.startsWith('..') && !isAbsolute(path) ? path.replaceAll('\\', '/') : file; };
 
-export function pagePayload(cwd, { out, project, lang, ifVersion, isNew, legacy } = {}) {
+function writeBoardBundle(cwd, root, name, out, includeTgz, template = readFileSync(pageTemplate, 'utf8')) {
+  const version = templateVersion(template);
+  const target = out ? resolve(cwd, out) : join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'page.html');
+  const isArchiveOut = /\.(?:tar\.gz|tgz)$/i.test(target);
+  const htmlFile = isArchiveOut ? join(dirname(target), 'page.html') : target;
+  const tgzFile = isArchiveOut ? target : join(dirname(htmlFile), 'page.tar.gz');
+  const html = template.replaceAll('__FF_PROJECT__', escapeHtml(name));
+  atomicWrite(htmlFile, html, 0o644);
+  if (includeTgz) atomicWrite(tgzFile, packTarGz([{ path: 'index.html', content: html }]), 0o644);
+  return { version, htmlFile, tgzFile };
+}
+
+export function pagePayload(cwd, { out, project, lang, ifVersion, isNew, legacy, tool } = {}) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
   const root = boardRoot(cwd), info = boardInfo(cwd);
-  const template = readFileSync(pageTemplate, 'utf8'), version = templateVersion(template);
   const name = String(project ?? '').trim() || basename(root);
-  const file = out ? resolve(cwd, out) : join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'page.html');
   const language = lang ?? info?.lang ?? 'en';
+  const template = readFileSync(pageTemplate, 'utf8'), version = templateVersion(template);
   const data = { version, project: name, lang: language };
   const slug = info?.url ?? '<published URL>';
-  if (!legacy && (isNew || ifVersion !== undefined)) return [dbWrite(slug, [setOp('meta/page', data, ifVersion)])];
-  atomicWrite(file, template.replaceAll('__FF_PROJECT__', escapeHtml(name)), 0o644);
-  if (!legacy) {
-    const files = [{ as: 'index.html', path: file }];
+  if (mode !== 'artifactdata' && (isNew || ifVersion !== undefined)) return [dbWrite(slug, [setOp('meta/page', data, ifVersion)], mode)];
+  const { htmlFile, tgzFile } = writeBoardBundle(cwd, root, name, out, mode === 'stream', template);
+  if (mode === 'stream') {
+    if (!info) {
+      return Object.assign([streamTool('fact_publish', {
+        project: name,
+        title: `Forge Flow board for ${name}`,
+        upload_bundle: true,
+        db_guest_write: false,
+        db_write: [toStreamOp(setOp('meta/page', data))],
+      })], { tgzFile, root, created: true });
+    }
+    return Object.assign([
+      streamTool('fact_publish', {
+        fact_id: slug,
+        upload_bundle: true,
+        db_write: [{ key: 'meta/page', value: data, merge: true }],
+      }),
+    ], { tgzFile, root, created: false });
+  }
+  if (mode === 'claude-artifacts') {
+    const files = [{ as: 'index.html', path: htmlFile }];
     const calls = info
       ? [mcp('get_artifact', { slug }), mcp('publish_files', { slug, base_version: '<get_artifact base_version>', files })]
       : [mcp('publish_files', { files, title: `Forge Flow board for ${name}`, icon: 'board' }),
         mcp('read_declaration', { slug }), mcp('declare_capabilities', { slug, base_version: '<read_declaration base_version>', capabilities: { db: {} } })];
-    calls.push(dbGet(slug, 'meta/page'));
+    calls.push(dbGet(slug, 'meta/page', 'claude-artifacts'));
     return calls;
   }
   const description = language === 'zh' ? `${name} 的 Forge Flow 看板：卡住工作的问题、待确认的临时值、通知和会话消息。`
     : `Forge Flow board for ${name}: what blocks the work, values to confirm, notices, and session messages.`;
   // A linked board is refreshed in place: same link, capabilities kept, and the Artifact tool wants it read first.
-  const publish = info ? { file_path: file, url: info.url, description } : { file_path: file, icon: 'board', description, capabilities: { db: {} } };
+  const publish = info ? { file_path: htmlFile, url: info.url, description } : { file_path: htmlFile, icon: 'board', description, capabilities: { db: {} } };
   const meta = withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'page', data, ...(ifVersion ? { if_version: ifVersion } : {}) });
   return { publish, ...(info ? { read: { action: 'read', url: info.url } } : {}), meta };
 }
@@ -750,6 +945,9 @@ export function linkBoard(cwd, url, { lang, now = Date.now() } = {}) {
     ...previous, url, pageVersion: templateVersion(), lang: lang ?? (boardLangs.includes(previous.lang) ? previous.lang : 'en'),
     createdAt: iso(previous.createdAt) ? previous.createdAt : new Date(now).toISOString(),
   };
+  const samePlatform = (a, b) => a === b || (['claude-artifacts', 'artifactdata'].includes(a) && ['claude-artifacts', 'artifactdata'].includes(b));
+  const inferred = inferToolFromUrl(url), prevTool = normalizeToolName(previous.tool);
+  if (previous.tool !== undefined && inferred && prevTool && !samePlatform(prevTool, inferred)) delete value.tool;
   atomicWrite(file, `${JSON.stringify(value, null, 2)}\n`, 0o644);
   return { file, value, langChanged: previous.lang !== undefined && previous.lang !== value.lang };
 }
@@ -766,11 +964,14 @@ function versionMap(args) {
 }
 
 // An update to a sent card waits for the version of the remote row.
-export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
+export function pushPayload(cwd, args = [], { legacy, entries = [], tool } = {}) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
+  const isLegacy = mode === 'artifactdata';
   const versions = versionMap(args), root = boardRoot(cwd), cards = pendingCards(cwd), sent = new Set(listIds(root, 'sent'));
   for (const id of versions.keys()) if (!cards.some(card => card.id === id)) throw new Error(`${id} is not in the outbox.`);
+  const outboxById = new Map(cards.map(card => [card.id, card]));
   const updates = new Map(cards.filter(card => sent.has(card.id)).map(card => [card.id, card]));
-  const waiting = new Set(), done = new Set(listIds(root, 'done')), pushedAlready = new Set();
+  const waiting = new Set(), done = new Set(listIds(root, 'done')), pushedAlready = new Set(), createdAlready = new Set();
   for (const { source, entry, error } of entries) {
     if (error) console.error(`- ${source}: ${error}`);
     else if (updates.has(entry.id)) {
@@ -790,13 +991,41 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
         if (Number.isInteger(entry.version) && entry.version > 0) versions.set(entry.id, entry.version);
         else console.error(`- ${source}: missing or invalid version for ${entry.id}`);
       }
+    } else if (outboxById.has(entry.id) && Number.isInteger(entry.version) && entry.version > 0) {
+      const card = outboxById.get(entry.id), remote = entry.data ?? {}, status = remote.status;
+      const latest = card.thread?.at(-1), remoteLatest = Array.isArray(remote.thread) ? remote.thread.at(-1) : undefined;
+      const sameThread = (card.thread?.length ?? 0) === (Array.isArray(remote.thread) ? remote.thread.length : 0)
+        && (!latest || (remoteLatest && ['id', 'at', 'item', 'text', 'from', 'card'].every(key => latest[key] === remoteLatest[key])));
+      const sameRouting = card.from === remote.from
+        && JSON.stringify(card.to) === JSON.stringify(remote.to)
+        && JSON.stringify(card.sessions) === JSON.stringify(remote.sessions);
+      if (card.status === 'open' && sameThread && sameRouting) {
+        createdAlready.add(entry.id);
+      } else {
+        const { file: _f, ...clean } = card;
+        const sentCopy = { ...clean, status: typeof status === 'string' ? status : 'open' };
+        if (Array.isArray(remote.thread)) sentCopy.thread = remote.thread;
+        else delete sentCopy.thread;
+        writeEntry(root, 'sent', card.id, sentCopy);
+        updates.set(card.id, card);
+        const answering = card.status === 'replied';
+        const newClaim = answering && status === 'claimed' && heldRound(root, entry.id, sentCopy).answered;
+        if (answering ? status === 'answered' || newClaim : ['answered', 'claimed'].includes(status) && !done.has(entry.id)) waiting.add(entry.id);
+        else if (!versions.has(entry.id)) versions.set(entry.id, entry.version);
+      }
     }
   }
-  const slug = legacy ? null : boardSlug(cwd);
+  const slug = isLegacy ? null : boardSlug(cwd);
   const changedAt = new Date().toISOString();
   const writes = [], needVersion = [];
   let more = 0;
   for (const { file, ...card } of cards) {
+    if (createdAlready.has(card.id)) {
+      writeEntry(root, 'sent', card.id, card);
+      unlinkSync(file);
+      console.error(`- ${card.id}: card already on the board; marked sent.`);
+      continue;
+    }
     const inInbox = updates.has(card.id) && card.status !== 'replied' && existsSync(join(boardDir(root, 'inbox'), `${card.id}.json`));
     if (pushedAlready.has(card.id)) {
       // The answer reached the board but was never marked sent: record it as sent instead of pushing it again.
@@ -819,14 +1048,15 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
     }
     const version = versions.get(card.id);
     if (version === undefined && updates.has(card.id)) { needVersion.push(card.id); continue; }
-    if (legacy && writes.length === MAX_WRITES) { more++; continue; }
+    if (isLegacy && writes.length === MAX_WRITES) { more++; continue; }
     const local = { ...card, changedAt }, data = boardCardData(local);
     const withdrawn = card.status === 'withdrawn';
-    const inline = withdrawn || (legacy && JSON.stringify(local.items) !== JSON.stringify(data.items));
-    const write = legacy
+    const inline = withdrawn || (isLegacy && JSON.stringify(local.items) !== JSON.stringify(data.items));
+    const writeVersion = version === undefined && !updates.has(card.id) && mode === 'stream' ? 0 : version;
+    const write = isLegacy
       ? { op: 'set', collection: 'cards', doc_id: card.id, ...(inline ? { data } : { file_path: file }), ...(version === undefined ? {} : { if_version: version }) }
-      : setOp(`cards/${card.id}`, data, version);
-    if (!legacy && writeBytes(slug, write) > MAX_WRITE_BYTES) {
+      : setOp(`cards/${card.id}`, data, writeVersion);
+    if (!isLegacy && writeBytes(slug, write, mode) > MAX_WRITE_BYTES) {
       console.error(`- ${card.id}: card exceeds the ${MAX_WRITE_BYTES}-byte write limit and stays in the outbox.`);
       continue;
     }
@@ -837,13 +1067,13 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
     }
     writes.push(write);
   }
-  if (!legacy) {
+  if (!isLegacy) {
     const queries = [];
     for (let i = 0; i < needVersion.length; i += MAX_WRITES) {
       const ids = needVersion.slice(i, i + MAX_WRITES);
-      queries.push(dbQuery(slug, 'cards', [['id', 'in', ids]], { limit: ids.length }));
+      queries.push(dbKeysQuery(slug, 'cards', 'id', ids, mode));
     }
-    return [...writeBatches(slug, writes), ...queries];
+    return [...writeBatches(slug, writes, mode), ...queries];
   }
   const result = { payload: writes.length ? withUrl(cwd, { action: 'batch', writes }) : null, ids: writes.map(write => write.doc_id), needVersion };
   if (needVersion.length) result.versionQuery = withUrl(cwd, { action: 'query', collection: 'cards', query: { where: [['id', 'in', needVersion]] } });
@@ -851,11 +1081,12 @@ export function pushPayload(cwd, args = [], { legacy, entries = [] } = {}) {
   return result;
 }
 
-export function pullPayload(cwd, { out, legacy } = {}) {
+export function pullPayload(cwd, { out, legacy, tool } = {}) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
   const where = [['machine', '==', hostname()], ['status', 'in', ['answered', 'claimed']]];
   // Held cards may still be claimed remotely while their close writes are pending.
   const limit = Math.min(1000, MAX_WRITES + heldReplies(boardRoot(cwd)).size);
-  if (!legacy) return dbQuery(boardSlug(cwd), 'cards', where, { limit });
+  if (mode !== 'artifactdata') return dbQuery(boardSlug(cwd), 'cards', where, { limit }, mode);
   const dir = out ? resolve(cwd, out) : null;
   return {
     cards: withUrl(cwd, { action: 'query', collection: 'cards', query: { where, limit } }),
@@ -874,7 +1105,7 @@ function moveSession(card, from, to) {
   return { from: replace(card.from), to: names(card.to), sessions: names(card.sessions) };
 }
 
-async function handover(cwd, { from, to, entries }) {
+async function handover(cwd, { from, to, entries, tool = resolveBoardTool(cwd) }) {
   const root = await prepare(cwd), slug = boardSlug(cwd), pushed = new Set();
   const moved = { outbox: 0, sent: 0, inbox: 0 };
   for (const box of Object.keys(moved)) {
@@ -900,7 +1131,7 @@ async function handover(cwd, { from, to, entries }) {
     const calls = [], ids = from === to ? [] : [...pushed];
     for (let i = 0; i < ids.length; i += MAX_WRITES) {
       const batch = ids.slice(i, i + MAX_WRITES);
-      calls.push(dbQuery(slug, 'cards', [['id', 'in', batch]], { limit: batch.length }));
+      calls.push(dbKeysQuery(slug, 'cards', 'id', batch, tool));
     }
     if (calls.length) console.error(`Checking ${ids.length} pushed card(s). Run the version queries, then rerun handover with the same names and --stdin for each result.`);
     printCalls(calls, false);
@@ -919,12 +1150,21 @@ async function handover(cwd, { from, to, entries }) {
     ops.push({ op: 'merge', path: `cards/${entry.id}`, data, ifVersion: entry.version });
   }
   console.error(`Prepared ${ops.length} pushed card update(s).`);
-  printCalls(writeBatches(slug, ops), false);
+  printCalls(writeBatches(slug, ops, tool), false);
 }
 
-export function repliesQuery(cwd, ids, { out, legacy } = {}) {
-  const where = [['cardId', 'in', ids]], limit = Math.min(1000, Math.max(ids.length, 1));
-  if (!legacy) return dbQuery(boardSlug(cwd), 'replies', where, { limit });
+export function repliesQuery(cwd, ids, { out, legacy, tool } = {}) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
+  const limit = Math.min(1000, Math.max(ids.length, 1));
+  if (mode === 'stream') {
+    const slug = boardSlug(cwd), calls = [];
+    for (let i = 0; i < ids.length; i += MAX_WRITES) {
+      calls.push(dbKeysQuery(slug, 'replies', 'cardId', ids.slice(i, i + MAX_WRITES), 'stream'));
+    }
+    return calls.length === 1 ? calls[0] : calls;
+  }
+  if (mode !== 'artifactdata') return dbKeysQuery(boardSlug(cwd), 'replies', 'cardId', ids, mode);
+  const where = [['cardId', 'in', ids]];
   const dir = out ? resolve(cwd, out) : pullDir(boardRoot(cwd));
   return {
     payload: withUrl(cwd, { action: 'query', collection: 'replies', query: { where, limit }, out_dir: dir }),
@@ -938,21 +1178,26 @@ const lastMessageCheck = (root, key) => jsonFile(join(boardDir(root, 'seen'), `$
 const MESSAGE_OVERLAP = 10 * 60 * 1000;
 const MESSAGE_PAGE_SIZE = 200;
 
-async function messagesQuery(cwd, { session, legacy }) {
+async function messagesQuery(cwd, { session, cursor, legacy, tool }) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
   const resolved = sessionInfo(cwd, session), root = await prepare(cwd), key = messageKey(resolved.name);
   const { name } = resolved;
   rememberSession(resolved);
   const check = lastMessageCheck(root, key);
   const now = Date.now();
-  const since = new Date(check?.changedAt ? Date.parse(check.changedAt) - MESSAGE_OVERLAP : now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const baseNow = cursor && check?.firstCheckAt ? Date.parse(check.firstCheckAt) : now;
+  const since = new Date(check?.changedAt ? Date.parse(check.changedAt) - MESSAGE_OVERLAP : baseNow - 7 * 24 * 60 * 60 * 1000).toISOString();
   // Leave room for new cards after the rows already read inside the overlap.
   const limit = Math.min(1000, MESSAGE_PAGE_SIZE + Object.keys(check?.ids ?? {}).length);
   const firstCheck = () => {
     if (!check) writeEntry(root, 'seen', key, { firstCheckAt: new Date(now).toISOString(), changedAt: null, ids: {} });
   };
-  if (!legacy) {
+  if (mode !== 'artifactdata') {
     firstCheck();
-    return dbQuery(boardSlug(cwd), 'cards', [['zone', '==', 'broadcast'], ['changedAt', '>', since]], { orderBy: 'changedAt', limit });
+    const queryOpts = mode === 'stream'
+      ? { limit: 100, ...(cursor ? { cursor } : {}) }
+      : { orderBy: 'changedAt', limit };
+    return dbQuery(boardSlug(cwd), 'cards', [['zone', '==', 'broadcast'], ['changedAt', '>', since]], queryOpts, mode);
   }
   const dir = join(tempDir(root, rootConfig(root)), 'scratch', 'board', 'messages', key);
   const cards = join(dir, 'cards'), sessionFile = join(dir, 'session.json');
@@ -971,7 +1216,7 @@ async function messagesQuery(cwd, { session, legacy }) {
   };
 }
 
-async function readMessages(cwd, path, session, pasted) {
+async function readMessages(cwd, path, session, pasted, explicitTool) {
   const input = path === undefined ? null : resolve(cwd, path);
   const metadata = input && jsonFile(join(input, 'session.json'));
   const saved = metadata ?? (input && basename(input) === 'cards' ? jsonFile(join(dirname(input), 'session.json')) : null);
@@ -1017,7 +1262,24 @@ async function readMessages(cwd, path, session, pasted) {
   if (entries.length || saved || resolved.file) await prepare(cwd);
   rememberSession(resolved);
   console.log(messages.length ? messages.sort((a, b) => a.time - b.time).map(message => message.line).join('\n') : 'No new messages.');
-  if (newCards || latest > previous) {
+  const nextCursor = entries?.nextCursor ?? null;
+  const pendingIso = typeof lastCheck?.pendingLatest === 'string' ? lastCheck.pendingLatest : null;
+  const pendingTime = pendingIso ? Date.parse(pendingIso) : -Infinity;
+  if (nextCursor) {
+    const nextPending = latest > pendingTime && changedAt ? changedAt : pendingIso;
+    writeEntry(root, 'seen', key, {
+      firstCheckAt,
+      changedAt: lastCheck?.changedAt ?? null,
+      ...(nextPending ? { pendingLatest: nextPending } : {}),
+      ids: Object.fromEntries([...ids].slice(-5000)),
+    });
+    const toolArg = explicitTool !== undefined ? ` --tool ${normalizeToolName(explicitTool) === 'claude-artifacts' ? 'mcp' : normalizeToolName(explicitTool)}` : '';
+    const recipient = `--session ${JSON.stringify(name)}`;
+    console.log(`More messages are waiting. Run ff board${toolArg} messages ${recipient} --cursor ${JSON.stringify(nextCursor)} and pass the result to ff board${toolArg} messages-read ${recipient} --stdin.`);
+    return;
+  }
+  if (pendingTime > latest) { latest = pendingTime; changedAt = pendingIso; }
+  if (newCards || latest > previous || pendingIso) {
     writeEntry(root, 'seen', key, { firstCheckAt, changedAt, ids: Object.fromEntries([...ids].filter(([, time]) => time > latest - MESSAGE_OVERLAP)) });
   }
   if (newCards >= MESSAGE_PAGE_SIZE) console.log('More messages may be waiting. Run ff board messages again.');
@@ -1035,7 +1297,9 @@ function closeReason(root, id, card) {
   return null;
 }
 
-export function statusPayload(cwd, args, status, now = Date.now(), legacy = false, force = false) {
+export function statusPayload(cwd, args, status, now = Date.now(), legacy = false, force = false, tool) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
+  const isLegacy = mode === 'artifactdata';
   const versions = versionMap(args), root = boardRoot(cwd);
   if (status === 'claimed') {
     const held = heldReplies(root), skipped = [];
@@ -1057,9 +1321,9 @@ export function statusPayload(cwd, args, status, now = Date.now(), legacy = fals
     }
   }
   if (!versions.size) return [];
-  if (legacy && versions.size > MAX_WRITES) throw new Error(`At most ${MAX_WRITES} cards per batch; split the list.`);
+  if (isLegacy && versions.size > MAX_WRITES) throw new Error(`At most ${MAX_WRITES} cards per batch; split the list.`);
   const changedAt = new Date(now).toISOString();
-  if (!legacy) return writeBatches(boardSlug(cwd), [...versions].map(([id, ifVersion]) => ({ op: 'update', path: `cards/${id}`, data: { status, changedAt }, ifVersion })));
+  if (!isLegacy) return writeBatches(boardSlug(cwd), [...versions].map(([id, ifVersion]) => ({ op: 'update', path: `cards/${id}`, data: { status, changedAt }, ifVersion })), mode);
   return withUrl(cwd, { action: 'batch', writes: [...versions].map(([id, version]) => ({ op: 'update', collection: 'cards', doc_id: id, data: { status, changedAt }, if_version: version })) });
 }
 
@@ -1091,14 +1355,71 @@ export async function progressData(cwd, { plan: explicit, now = Date.now() } = {
   };
 }
 
-export async function progressPayload(cwd, { ifVersion, legacy, ...options } = {}) {
+export async function progressPayload(cwd, { ifVersion, legacy, tool, ...options } = {}) {
+  const mode = legacy ? 'artifactdata' : (tool ?? resolveBoardTool(cwd));
   const data = await progressData(cwd, options);
-  if (!legacy) return dbWrite(boardSlug(cwd), [setOp('meta/progress', data, ifVersion)]);
+  if (mode !== 'artifactdata') return dbWrite(boardSlug(cwd), [setOp('meta/progress', data, ifVersion)], mode);
   return withUrl(cwd, { action: 'set', collection: 'meta', doc_id: 'progress', data, ...(ifVersion ? { if_version: ifVersion } : {}) });
 }
 
-const usage = 'usage: ff board [--tool artifactdata] [session|handover|post|answer|preview|withdraw|pending|sent|receive|replies|done|page|link|sync|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
-const switches = ['--stdin', '--allow-long', '--direct', '--new'];
+function migratedCards(root) {
+  const done = new Set(listIds(root, 'done')), latest = new Map();
+  for (const box of ['sent', 'outbox']) for (const id of listIds(root, box)) {
+    const card = jsonFile(join(boardDir(root, box), `${id}.json`));
+    if (card) latest.set(id, { ...card, id });
+  }
+  const active = [], multiRoundIds = [];
+  for (const card of latest.values()) {
+    if (['withdrawn', 'done'].includes(card.status)) continue;
+    const answeredNewRound = heldRound(root, card.id, card).answered;
+    if (done.has(card.id) && !answeredNewRound) continue;
+    active.push(card);
+    if (answeredNewRound) multiRoundIds.push(card.id);
+  }
+  return { active, multiRoundIds };
+}
+
+async function migrateToStream(cwd, { project, lang, out, force = false } = {}) {
+  const root = await prepare(cwd), info = boardInfo(cwd);
+  const name = String(project ?? '').trim() || basename(root);
+  const language = lang ?? info?.lang ?? 'en';
+  const inbox = listIds(root, 'inbox'), outbox = listIds(root, 'outbox');
+  const { active, multiRoundIds } = migratedCards(root);
+  if (multiRoundIds.length && !force) {
+    throw new Error(`Cannot migrate while multi-round cards await a follow-up on the current board (${multiRoundIds.join(', ')}): previous user replies cannot be copied to replies/. Settle those rounds first, or pass --force to migrate the cards without previous reply state.`);
+  }
+  if (multiRoundIds.length) {
+    console.error(`Warning: migrating multi-round ${multiRoundIds.length === 1 ? 'card' : 'cards'} (${multiRoundIds.join(', ')}) without previous replies/; earlier answers stay in local .ff/board/done/.`);
+  }
+  if (inbox.length) {
+    console.error(`Warning: ${inbox.length} collected ${inbox.length === 1 ? 'reply sits' : 'replies sit'} in inbox/; run ff board apply or ff board done so migrated card states are up to date.`);
+  }
+  if (info?.url && /^https?:\/\/claude\.ai(?:\/|$)/i.test(info.url)) {
+    console.error(`If uncollected replies remain on ${info.url}, collect and apply them before running migrate.`);
+  }
+  const { version, tgzFile } = writeBoardBundle(cwd, root, name, out, true);
+  const progress = await progressData(cwd);
+  const ops = [
+    setOp('meta/page', { version, project: name, lang: language }),
+    setOp('meta/progress', progress),
+    ...active.map(card => setOp(`cards/${card.id}`, boardCardData(card))),
+  ];
+  const calls = writeBatches('<new Stream board URL>', ops, 'stream', db_write => streamTool('fact_publish', {
+    project: name,
+    title: `Forge Flow board for ${name}`,
+    upload_bundle: true,
+    db_guest_write: false,
+    db_write,
+  }), 200, op => {
+    console.error(`Warning: ${op.path} exceeds the ${MAX_WRITE_BYTES - 200}-byte Stream migration batch limit and was skipped.`);
+  });
+  console.error(`Packed board bundle at ${shown(root, tgzFile)} (${active.length} active ${active.length === 1 ? 'card' : 'cards'}).`);
+  console.error(`Upload ${shown(root, tgzFile)} with the returned bundleCurl, run any follow-up db_write batches with the new URL, then run ff board link <new Stream board URL> --lang ${language}${outbox.length ? ` and ff board sent ${outbox.join(' ')}` : ''}.`);
+  return calls;
+}
+
+const usage = 'usage: ff board [--tool stream|claude-artifacts|mcp|artifactdata] [session|handover|post|answer|preview|withdraw|pending|sent|receive|replies|done|page|link|migrate|sync|push|pull|replies-query|messages|messages-read|claim|close|progress|from-decisions|from-plan|apply|guide]';
+const switches = ['--stdin', '--allow-long', '--direct', '--new', '--force'];
 const postFlags = { '--zone': 'zone', '--title': 'title', '--body': 'body', '--session': 'session', '--to': 'to', '--due': 'due', '--urgency': 'urgency', '--ref': 'ref', '--json': 'json', '--follows': 'follows' };
 
 function parsePost(args) {
@@ -1161,7 +1482,9 @@ const versionFlag = value => {
 };
 const printJson = (value, legacy) => console.log(JSON.stringify(value, null, legacy ? 2 : undefined));
 const printCalls = (calls, legacy) => printJson(calls.length === 1 ? calls[0] : calls, legacy);
-const pageMetaNext = command => `After db_get, rerun ff board ${command} with --if-version <version> if meta/page exists, or --new if it is missing. Use the same options for its write.`;
+const pageMetaNext = (command, mode = 'claude-artifacts') => mode === 'stream'
+  ? `After fact_inspect, rerun ff board ${command} with --if-version <version> if meta/page exists, or --new if it is missing. Use the same options for its write.`
+  : `After db_get, rerun ff board ${command} with --if-version <version> if meta/page exists, or --new if it is missing. Use the same options for its write.`;
 
 function pastedEntries(options) {
   if (options.stdin && options.json !== undefined) throw new Error('Use one of --stdin or --json.');
@@ -1176,12 +1499,15 @@ function relayInput(args, name, allowed = []) {
   return { path: positional[0], entries: pastedEntries(options), session: options.session };
 }
 
-async function relayRound(cwd, { session }) {
+async function relayRound(cwd, { session, tool }) {
   if (!boardInfo(cwd)) { console.log('No board linked.'); return; }
+  const implicit = resolveBoardTool(cwd);
+  const mode = tool ?? implicit;
+  const toolArg = mode !== implicit ? ` --tool ${mode === 'claude-artifacts' ? 'mcp' : mode}` : '';
   const resolved = sessionInfo(cwd, session), { name } = resolved;
   const root = resolved.file ? await prepare(cwd) : boardRoot(cwd);
   rememberSession(resolved);
-  const local = command => `ff board${process.env.FF_BOARD_TOOL === 'artifactdata' ? ' --tool mcp' : ''} ${command}`;
+  const local = command => `ff board${toolArg} ${command}`;
   const recipient = `--session ${JSON.stringify(name)}`;
   const queued = listIds(root, 'outbox'), inbox = listIds(root, 'inbox');
   const held = new Set([...inbox, ...listIds(root, 'done')]);
@@ -1195,27 +1521,35 @@ async function relayRound(cwd, { session }) {
   }
   const steps = [];
   if (queued.length) {
-    for (const call of pushPayload(cwd)) {
+    for (const call of pushPayload(cwd, [], { tool: mode })) {
       steps.push(call);
-      steps.push(call.args.ops
-        ? `${local(`sent ${call.args.ops.map(op => op.path.slice('cards/'.length)).join(' ')}`)} after the write succeeds.`
+      const writes = call.args.ops ?? call.args.db_write;
+      steps.push(writes
+        ? `${local(`sent ${writes.map(op => (op.path ?? op.key).slice('cards/'.length)).join(' ')}`)} after the write succeeds.`
         : `${local('push --stdin')} with the version query result. Run its writes, then mark successful writes sent.`);
     }
   }
   if (checkAnswers) {
-    steps.push(pullPayload(cwd),
-      `${local('claim <id@version>...')} with answered or claimed rows. Already held rounds are skipped. Keep the versions returned by successful claims. Skip the reply steps when there are no claim writes.`,
+    const claimNote = mode === 'stream'
+      ? 'Each successful claim increments that card from v to v+1.'
+      : 'Keep the versions returned by successful claims.';
+    steps.push(pullPayload(cwd, { tool: mode }),
+      `${local('claim <id@version>...')} with answered or claimed rows. Already held rounds are skipped. ${claimNote} Skip the reply steps when there are no claim writes.`,
       `${local('replies-query <claimed ids>')} for successful claims.`,
       `${local('receive --stdin')} with the replies-query result.`);
   }
+  const closeNote = mode === 'stream'
+    ? 'with v+1 from successful claims (or query current card versions with fact_inspect db_keys first).'
+    : 'with the claim versions or current card versions.';
   steps.push(
     `${local('apply')} for repository replies in the inbox, if any.`,
     `${local(`replies ${recipient}`)} for other inbox replies. Handle them, then run ${local('done <handled ids>')}.`,
-    `${local('close <id@version>...')} for handled replies, with the claim versions or current card versions.`);
-  steps.push(await messagesQuery(cwd, { session: name }),
+    `${local('close <id@version>...')} for handled replies, ${closeNote}`);
+  steps.push(await messagesQuery(cwd, { session: name, tool: mode }),
     `${local(`messages-read --stdin ${recipient}`)} with the messages query result.`,
-    dbGet(boardSlug(cwd), 'meta/progress'),
-    `${local('progress')} with --if-version <version> if meta/progress exists.`);
+    ...(mode === 'stream'
+      ? [`${local('progress')} and run the printed fact_publish write.`]
+      : [dbGet(boardSlug(cwd), 'meta/progress', mode), `${local('progress')} with --if-version <version> if meta/progress exists.`]));
   for (const [index, step] of steps.entries()) console.log(`${index + 1}. ${typeof step === 'string' ? step : JSON.stringify(step)}`);
 }
 
@@ -1226,13 +1560,15 @@ const idsOrUsage = (args, name) => {
 
 export async function board(args = [], cwd = process.cwd()) {
   const toolIndex = args.indexOf('--tool');
-  const tool = toolIndex < 0 ? process.env.FF_BOARD_TOOL : args[toolIndex + 1];
+  let explicitTool;
   if (toolIndex >= 0) {
-    if (tool !== 'artifactdata' && tool !== 'mcp') throw new Error('--tool needs artifactdata or mcp.');
+    explicitTool = args[toolIndex + 1];
+    resolveBoardTool(cwd, explicitTool);
     args = args.toSpliced(toolIndex, 2);
   }
-  const legacy = tool === 'artifactdata';
   const [command, ...rest] = args;
+  const currentTool = () => resolveBoardTool(cwd, explicitTool);
+  const isLegacy = () => currentTool() === 'artifactdata';
   if (command === undefined) {
     const info = boardInfo(cwd), counts = boardCounts(cwd), file = boardFile(cwd);
     if (info) console.log(`Board: ${info.url} (page version ${info.pageVersion ?? 'unknown'})`);
@@ -1262,7 +1598,7 @@ export async function board(args = [], cwd = process.cwd()) {
     const { options } = flags(rest, ['--from', '--to', '--stdin', '--json'], command, 0);
     const from = options.from?.trim(), to = options.to?.trim();
     if (!from || !to) throw new Error('usage: ff board handover --from <name> --to <name> [--stdin | --json <text>]');
-    await handover(cwd, { from: cleanSessionName(from), to: cleanSessionName(to), entries: pastedEntries(options) });
+    await handover(cwd, { from: cleanSessionName(from), to: cleanSessionName(to), entries: pastedEntries(options), tool: currentTool() });
     return 0;
   }
   if (command === 'post') {
@@ -1288,7 +1624,7 @@ export async function board(args = [], cwd = process.cwd()) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Answer text is empty or is not a string.');
     if (chars(text).length > MAX_ANSWER) throw new Error(`Answer text exceeds ${MAX_ANSWER} characters.`);
     const root = boardRoot(cwd), card = cardForAnswer(root, id, item), session = sessionInfo(cwd, options.session);
-    const updated = cardWithAnswer(cwd, root, card, item, text, session.name, new Date().toISOString());
+    const updated = cardWithAnswer(cwd, root, card, item, text, session.name, new Date().toISOString(), undefined, currentTool());
     await prepare(cwd);
     rememberSession(session);
     writeEntry(root, 'outbox', id, updated);
@@ -1360,32 +1696,44 @@ export async function board(args = [], cwd = process.cwd()) {
       options[flag.slice(2)] = value;
     }
     const replies = listReplies(cwd, options);
-    if (options.json) printJson(replies.map(replyGroups), legacy);
+    if (options.json) printJson(replies.map(replyGroups), isLegacy());
     else console.log(replies.length ? replies.map(groupedReplyLines).join('\n') : 'No replies.');
     return 0;
   }
   if (command === 'page') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options } = flags(rest, ['--out', '--project', '--lang', '--if-version', ...(legacy ? [] : ['--new'])], command, 0);
     const lang = langFlag(options.lang), ifVersion = versionFlag(options['if-version']), isNew = options.new;
     if (ifVersion !== undefined && isNew) throw new Error('Use one of --if-version or --new.');
-    const result = pagePayload(cwd, { out: options.out, project: options.project, lang, ifVersion, isNew, legacy });
-    printJson(result, legacy);
+    const result = pagePayload(cwd, { out: options.out, project: options.project, lang, ifVersion, isNew, legacy, tool: mode });
+    if (mode === 'stream') printCalls(result, false);
+    else printJson(result, legacy);
     if (result.read && !ifVersion) console.error('meta/page already exists on a linked board: get it (collection meta, doc page) and rerun with --if-version <version>, or the set is refused.');
-    if (!legacy && result.length > 1) {
+    if (mode === 'stream' && result.tgzFile) {
+      const archivePath = shown(result.root, result.tgzFile);
+      if (result.created) {
+        console.error(`Upload ${archivePath} with the returned bundleCurl, then run ff board link <published URL>${lang ? ` --lang ${lang}` : ''}.`);
+        console.error('If this session has no fact_publish tool (Stream MCP), rerun with --tool mcp for Claude Artifacts.');
+      } else {
+        console.error(`Upload ${archivePath} with the returned bundleCurl.`);
+      }
+    } else if (mode === 'claude-artifacts' && result.length > 1) {
       if (result[0].tool.endsWith('__get_artifact')) {
         console.error('Use the base_version from get_artifact for publish_files.');
       } else {
         console.error('Replace <published URL> with the URL from publish_files and use the base_version from read_declaration to declare db.');
       }
-      console.error(pageMetaNext('page'));
+      console.error(pageMetaNext('page', 'claude-artifacts'));
     }
     return 0;
   }
   if (command === 'link') {
-    const { options, positional } = flags(rest, legacy ? ['--lang'] : ['--lang', '--if-version', '--new'], command, 1);
+    const legacyBefore = isLegacy();
+    const { options, positional } = flags(rest, legacyBefore ? ['--lang'] : ['--lang', '--if-version', '--new'], command, 1);
     const ifVersion = versionFlag(options['if-version']);
     if (ifVersion !== undefined && options.new) throw new Error('Use one of --if-version or --new.');
     const { file, value, langChanged } = linkBoard(cwd, positional[0], { lang: langFlag(options.lang) });
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const notice = legacy ? console.log : console.error;
     notice(`Linked ${value.url}: page version ${value.pageVersion}, language ${value.lang}. Commit ${shown(boardRoot(cwd), file)}.`);
     if (legacy && langChanged) notice('The language changed: run ff board page and write its meta payload so the page follows.');
@@ -1394,56 +1742,69 @@ export async function board(args = [], cwd = process.cwd()) {
       const op = ifVersion === undefined ? setOp('meta/page', data)
         : { op: 'merge', path: 'meta/page', data: { lang: value.lang }, ifVersion };
       if (ifVersion === undefined && !options.new) {
-        notice(pageMetaNext('link <url>'));
-        printJson(dbGet(value.url, 'meta/page'), false);
-      } else printJson(dbWrite(value.url, [op]), false);
+        notice(pageMetaNext('link <url>', mode));
+        printJson(dbGet(value.url, 'meta/page', mode), false);
+      } else printJson(dbWrite(value.url, [op], mode), false);
     }
     return 0;
   }
+  if (command === 'migrate') {
+    const { options } = flags(rest, ['--to', '--project', '--lang', '--out', '--force'], command, 0);
+    if (options.to !== 'stream') throw new Error('usage: ff board migrate --to stream [--project <name>] [--lang zh|en] [--out <file>] [--force]');
+    const calls = await migrateToStream(cwd, { project: options.project, lang: langFlag(options.lang), out: options.out, force: Boolean(options.force) });
+    printCalls(calls, false);
+    return 0;
+  }
   if (command === 'sync') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options } = flags(rest, ['--session'], command, 0);
     noteAnswerUpgrade(boardInfo(cwd));
     if (legacy) console.log('Sync uses MCP tools. With ArtifactData, run the individual commands.');
-    else await relayRound(cwd, options);
+    else await relayRound(cwd, { ...options, tool: mode });
     return 0;
   }
   if (command === 'push') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options, positional } = flags(rest, legacy ? [] : ['--stdin', '--json'], command);
-    const result = pushPayload(cwd, positional, { legacy, entries: pastedEntries(options) });
+    const result = pushPayload(cwd, positional, { legacy, entries: pastedEntries(options), tool: mode });
     await rememberRelaySession(cwd);
     if (legacy) printJson(result, true);
     else printCalls(result, false);
     return 0;
   }
   if (command === 'pull') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options } = flags(rest, ['--out'], command, 0);
     await rememberRelaySession(cwd);
-    printJson(pullPayload(cwd, { ...options, legacy }), legacy);
+    printJson(pullPayload(cwd, { ...options, legacy, tool: mode }), legacy);
     return 0;
   }
   if (command === 'replies-query') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options, positional } = flags(rest, ['--out'], command);
     if (!positional.length) throw new Error('usage: ff board replies-query <id...> [--out <dir>]');
-    const result = repliesQuery(cwd, [...new Set(positional.map(checkId))], { ...options, legacy });
+    const result = repliesQuery(cwd, [...new Set(positional.map(checkId))], { ...options, legacy, tool: mode });
     await rememberRelaySession(cwd);
     printJson(result, legacy);
     return 0;
   }
   if (command === 'messages') {
-    const { options } = flags(rest, ['--session'], command, 0);
-    printJson(await messagesQuery(cwd, { ...options, legacy }), legacy);
+    const mode = currentTool(), legacy = mode === 'artifactdata';
+    const { options } = flags(rest, ['--session', ...(mode === 'stream' ? ['--cursor'] : [])], command, 0);
+    printJson(await messagesQuery(cwd, { ...options, legacy, tool: mode }), legacy);
     return 0;
   }
   if (command === 'messages-read') {
     const { path, entries, session } = relayInput(rest, command, ['--session']);
-    await readMessages(cwd, path, session, entries);
+    await readMessages(cwd, path, session, entries, explicitTool);
     return 0;
   }
   if (command === 'claim' || command === 'close') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const close = command === 'close', force = close && rest.includes('--force');
     const ids = force ? rest.filter(arg => arg !== '--force') : rest;
     if (!ids.length) throw new Error(`usage: ff board ${command} <id@version>...${close ? ' [--force]' : ''}`);
-    const result = statusPayload(cwd, ids, close ? 'done' : 'claimed', Date.now(), legacy, force);
+    const result = statusPayload(cwd, ids, close ? 'done' : 'claimed', Date.now(), legacy, force, mode);
     if (close && Array.isArray(result) && !result.length) return 0;
     await rememberRelaySession(cwd);
     if (legacy) printJson(result, true);
@@ -1451,12 +1812,13 @@ export async function board(args = [], cwd = process.cwd()) {
     return 0;
   }
   if (command === 'progress') {
+    const mode = currentTool(), legacy = mode === 'artifactdata';
     const { options } = flags(rest, ['--plan', '--if-version'], command, 0);
     const ifVersion = versionFlag(options['if-version']);
-    const result = await progressPayload(cwd, { plan: options.plan, ifVersion, legacy });
+    const result = await progressPayload(cwd, { plan: options.plan, ifVersion, legacy, tool: mode });
     await rememberRelaySession(cwd);
     printJson(result, legacy);
-    if (!ifVersion) console.error(legacy
+    if (!ifVersion && mode !== 'stream') console.error(legacy
       ? 'Once meta/progress exists, get it (collection meta, doc progress) and pass --if-version <version>, or the set is refused.'
       : 'If meta/progress exists, get its version with db_get and rerun with --if-version <version> before writing.');
     return 0;

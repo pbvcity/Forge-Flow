@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { builtInExecutors, promptFileArgs, readConfig, resolveBuilder } from './config.mjs';
@@ -149,12 +149,26 @@ export function claudeExecutorArgs(args) {
   return { kept, settings };
 }
 
-export const agyReadOnlySettings = {
-  toolPermission: 'request-review',
-  permissions: {
-    deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)', 'read_url(*)'],
-  },
-};
+const agyReadDeny = ['write_file(*)', 'edit_file(*)', 'command(*)', 'run_command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)', 'read_url(*)'];
+
+export function agyReadRule(target) {
+  const raw = String(target);
+  const full = /^[A-Za-z]:[\\/]/.test(raw) ? win32.resolve(raw) : resolve(raw);
+  const clean = full.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '').replace(/\/+$/, '') || '/';
+  return `read_file(${clean})`;
+}
+
+export function agyReadOnlySettings(cwd = process.cwd(), extraPaths = []) {
+  const allow = new Set();
+  for (const raw of [cwd, ...extraPaths].filter(Boolean)) {
+    allow.add(agyReadRule(raw));
+    try { allow.add(agyReadRule(realpathSync(resolve(raw)))); } catch {}
+  }
+  return {
+    toolPermission: 'request-review',
+    permissions: { allow: [...allow], deny: [...agyReadDeny] },
+  };
+}
 
 export function agyExecutorArgs(args) {
   const kept = [];
@@ -182,7 +196,7 @@ export const piReviewArgs = ['--no-extensions', '-e', piGitReadExtension, '--too
 export const noRestrictedNote = 'claude has no --restricted; reviewed with read-only file tools only';
 const restrictedUnsupported = stderr => /unknown option[^\n]*--restricted|--restricted[^\n]*(?:unknown|unrecognized|not recognized|invalid)/i.test(stderr);
 
-export function resolveReviewer(config, member, { quiet = false, legacyClaude = false, cwd = process.cwd() } = {}) {
+export function resolveReviewer(config, member, { quiet = false, legacyClaude = false, cwd = process.cwd(), readPaths = [] } = {}) {
   if (!member || member === 'host') return { note: 'Use a clean read-only host sub-agent for this reviewer.' };
   const resolved = resolveBuilder({ ...config, executors: config.userExecutors ?? builtInExecutors }, member);
   if (!resolved.cmd) return { note: config.projectExecutors?.includes(member)
@@ -205,7 +219,7 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
     if (!template.args.includes('--no-server')) extra.push('--no-server');
     extra.push('--input-format', 'text', '--output-format', 'text');
     if (!template.args.includes('--disable-slash-commands')) extra.push('--disable-slash-commands');
-    agySettings = agyReadOnlySettings;
+    agySettings = agyReadOnlySettings(cwd, readPaths);
   }
   else if (/^codex(?:\.(?:cmd|exe|bat))?$/i.test(basename(template.command))) {
     template.args = removeArgs(template.args, ['--sandbox', '-s'], ['--full-auto', '--dangerously-bypass-approvals-and-sandbox']);
@@ -332,9 +346,9 @@ function reviewers(config, risk, round, wantPanel) {
 const reviewerEnvironmentFailures = ['CreateProcessAsUserW failed: 1920', 'code-mode host exited during handshake'];
 
 // Runs one read-only member. A Claude Code too old for --restricted is rerun once with file tools only.
-export async function runReadOnly(config, member, prompt, cwd, { timeoutMs, promptPath }) {
+export async function runReadOnly(config, member, prompt, cwd, { timeoutMs, promptPath, readPaths = [] }) {
   const run = async legacyClaude => {
-    const executor = resolveReviewer(config, member, { legacyClaude, cwd });
+    const executor = resolveReviewer(config, member, { legacyClaude, cwd, readPaths });
     if (executor.note) return { executor };
     // The picked settings can hold credentials, so they go in a private temporary file, not on the command line or in summary.json.
     const settings = executor.claudeSettings ?? executor.agySettings;
@@ -357,9 +371,9 @@ export async function runReadOnly(config, member, prompt, cwd, { timeoutMs, prom
   return { ...(await run(true)), fallback: noRestrictedNote };
 }
 
-async function runReviewer(config, member, prompt, cwd, minutes, promptPath) {
+async function runReviewer(config, member, prompt, cwd, minutes, promptPath, readPaths = []) {
   const base = { member, model: String(member), status: 'absent', durationMs: 0, verdict: 'unknown', warnings: [] };
-  const { executor, result, fallback } = await runReadOnly(config, member, prompt, cwd, { timeoutMs: minutes * 60000, promptPath });
+  const { executor, result, fallback } = await runReadOnly(config, member, prompt, cwd, { timeoutMs: minutes * 60000, promptPath, readPaths });
   if (executor.note) return { row: { ...base, note: executor.note }, stdout: `${executor.note}\n`, stderr: '' };
   const signals = reviewerEnvironmentFailures.filter(signature => !prompt.includes(signature));
   const environmentFailure = signals.find(signature => result.stdout.includes(signature) || result.stderr.includes(signature))
@@ -393,7 +407,7 @@ export async function adjudicateReview({ root, cwd, config, scope, review, minut
     'Then write a section headed exactly `## For the user`. List, one line each: every finding you rejected with low confidence, and any finding you did not block but think may still be worth fixing or checking. Each line says what the issue is, where (file:line if known), and why it is uncertain. If nothing qualifies, write `None.` under the heading.',
     'Last line: ADJUDICATION: BLOCK or ADJUDICATION: REJECT.',
   ].join('\n\n'));
-  const result = await runReviewer(config, config.roles.reviewer, prompt, cwd, minutes, promptPath);
+  const result = await runReviewer(config, config.roles.reviewer, prompt, cwd, minutes, promptPath, [review.dir, join(root, 'playbook')]);
   const last = [...result.stdout.matchAll(/^[ \t]*(?:\*\*)?ADJUDICATION(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*([^\r\n]*)/gim)].at(-1)?.[1] ?? '';
   const conclusion = /^(BLOCK|REJECT)(?:\s|\*\*|[.,;:!?，。；：！？])*$/i.exec(last)?.[1].toUpperCase();
   const usable = result.row.status === 'completed' && !result.outputTruncated && conclusion;
@@ -473,7 +487,7 @@ export async function diagnoseFailure({ root, cwd, config, member, scope, eviden
     `Change made by the attempt:\n${change}`,
     instructions,
   ].join('\n\n'));
-  const result = await runReviewer(config, member, prompt, cwd, minutes, path.replace(/\.md$/, '-prompt.md'));
+  const result = await runReviewer(config, member, prompt, cwd, minutes, path.replace(/\.md$/, '-prompt.md'), [dirname(resolve(path)), join(root, 'playbook')]);
   const available = result.row.status === 'completed' && !result.outputTruncated;
   const note = available ? '' : redactSecrets(`Diagnosis unavailable (${result.row.status}${result.row.note ? `: ${result.row.note}` : ''}).\n${result.row.error ?? ''}\n${result.stderr}`.trim());
   const text = redactSecrets(result.stdout);
@@ -493,7 +507,7 @@ export async function reviewChange({ root, cwd, config, base, risk, round = 1, p
   // The patch exists before any reviewer starts.
   const { text: change, paths } = await writeChange(cwd, base, resolve(dir, 'diff.patch'));
   const prompt = reviewPrompt({ root, cwd, config, base, plan, scope, round, change, brief, findings: priorFindings });
-  const results = await Promise.all(members.map((member, index) => runReviewer(config, member, prompt, cwd, minutes, join(dir, `${index + 1}-prompt.md`)).catch(error => ({ row: { member, model: String(member), status: 'failed', durationMs: 0, verdict: 'unknown', warnings: [], note: error.message }, stdout: `${error.message}\n`, stderr: '' }))));
+  const results = await Promise.all(members.map((member, index) => runReviewer(config, member, prompt, cwd, minutes, join(dir, `${index + 1}-prompt.md`), [dir, join(root, 'playbook')]).catch(error => ({ row: { member, model: String(member), status: 'failed', durationMs: 0, verdict: 'unknown', warnings: [], note: error.message }, stdout: `${error.message}\n`, stderr: '' }))));
   // Publish only after every process exits: running peers cannot read this panel's results.
   results.forEach((result, index) => {
     const name = `${index + 1}-${String(result.row.member).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70)}`;

@@ -27,7 +27,7 @@ Running it again later adds only what is missing, so it is safe in a project ini
 
 ## 3. Align rules
 
-Forge Flow's rules live in rules files: `Files and folders` and `Notifications` in the project's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`, and the `Delegation` section from setup in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md`, or `~/.gemini/AGENTS.md`. Each file carries one `<!-- forge-flow rules N -->` line saying which version of the rules it was aligned with; a file with Forge Flow rules but no such line is at version 1.
+Forge Flow's rules live in rules files: `Files and folders` and `Notifications` in the project's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`, and the `Delegation`, `Artifacts`, and `Board` sections from setup in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md`, or `~/.gemini/AGENTS.md`. Each file carries one `<!-- forge-flow rules N -->` line saying which version of the rules it was aligned with; a file with Forge Flow rules but no such line is at version 1.
 
 ```
 node <this skill's directory>/../../cli/ff.mjs init --rules
@@ -46,7 +46,7 @@ node <this skill's directory>/../../cli/ff.mjs init --rules --mark <file>
 
 Never change a user rules file outside the Forge Flow sections, and never mark a file the user has not decided on. After aligning a user rules file, refresh the board guide beside it: `node <this skill's directory>/../../cli/ff.mjs board guide --install`.
 
-In a Claude Code interactive session without a board, ask the user once whether to create a board for this project: a private claude.ai page where they answer what blocks the work and confirm provisional values, from a phone too. Create it with the `board` skill only on a yes; never create one without asking. On other hosts, mention that a Claude Code session can create one later.
+In an interactive session connected to the `stream` MCP (on any host) or in a Claude Code interactive session with `claude-artifacts`, when the project has no board, ask the user once whether to create a board for this project: a private Stream Facts (default when `stream` MCP is connected) or claude.ai page where they answer what blocks the work and confirm provisional values, from a phone too. Create it with the `board` skill only on a yes; never create one without asking. Without either tool set, mention that any session connected to `stream` MCP (or Claude Code) can create one later.
 
 ## 4. Report
 

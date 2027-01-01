@@ -129,15 +129,15 @@ FF_NOTIFY_LANG=zh
 
 ## 看板
 
-看板是每个项目一个的 claude.ai 私有页面。阻塞工作的问题你在这里回答，临时值在这里确认，知会在这里看，给正在干活的各个会话留言也在这里，手机上也能用。看板由你主动启用：在支持 artifacts 的 Claude Code 会话里，直接提出要用看板、运行 `/ff:board`，或在 init 技能问你时答应。没有你的同意，不会建看板。地址存在 `planning/board.json`；这个文件提交后，拉了这个仓库的每台机器都用同一个看板。
+看板是每个项目一个的私有页面（默认基于 Stream Facts，亦兼容 `claude.ai`）。阻塞工作的问题你在这里回答，临时值在这里确认，知会在这里看，给正在干活的各个会话留言也在这里，手机上也能用。看板由你主动启用：在任何已连接 `stream` MCP 的交互会话（Antigravity、Claude Code、Codex、Pi）或支持 artifacts 的 Claude Code 会话里，直接提出要用看板、运行 `/ff:board`（`$ff:board`、`/ff-board`），或在 init 技能问你时答应。没有你的同意，不会建看板。地址存在 `planning/board.json`；这个文件提交后，拉了这个仓库的每台机器都用同一个看板。
 
 卡片分四个区：阻塞待回复（不回答工作就停着）、待确认（确认前智能体先按临时值继续，确认前不上线）、知会，以及会话之间的广播。一张卡是你能一起拍板的一组决定，比如某个模块的全部音频参数；每个问题可以是选项、是或否、填空，或者只需确认知道了。
 
-任何宿主、任何进程都能用 `ff board post` 把卡片放进队列，也可以让 Forge Flow 自动生成：`ff board from-decisions` 把 `DECISIONS.md` 里未确认的项做成待确认卡，`ff board from-plan` 把计划里的「需要人做」和「方向选择」做成卡片，选项和推荐值自动带上，`ff board apply` 把你的回答写回原行，同意的项打勾。只有 Claude Code 交互会话能直接读写看板：它推送队列里的卡片，收回你的回答，写回 `DECISIONS.md`、计划或 `FOLLOWUPS.md`，然后继续干活。它在挂卡后、醒来时和续接时中转；推送、收回、认领、关闭和更新进度都是 `ff board` 命令，输出原样交给看板工具，智能体不用自己拼看板数据。`ff board progress` 刷新页面顶部的进度栏：目标、任务完成数、最近一次运行、待确认的决定、到期跟进和下一步。Antigravity、Codex、Pi 和 `claude -p` 这类无人值守运行只能排队挂卡、用 `ff board replies` 读已经收回的回答，卡片要等 Claude Code 会话中转才会出现在看板上。项目有看板时，`ff status` 多一行看板状态。装了 SessionStart 钩子且有卡片或回答在等，新会话会收到提示。`ff doctor` 在看板文件存在时报告其状态。
+任何宿主、任何进程都能用 `ff board post` 把卡片放进队列，也可以让 Forge Flow 自动生成：`ff board from-decisions` 把 `DECISIONS.md` 里未确认的项做成待确认卡，`ff board from-plan` 把计划里的「需要人做」和「方向选择」做成卡片，选项和推荐值自动带上，`ff board apply` 把你的回答写回原行，同意的项打勾。使用默认的 Stream Facts 看板时，所有已配置 `stream` MCP 的宿主都能在本会话内直接打包上传 `.tar.gz` 页面包、推送队列卡片、收回你的回答、写回 `DECISIONS.md` / 计划 / `FOLLOWUPS.md`，并经 `ff board progress` 刷新顶部进度栏（目标、任务完成数、最近一次运行、待确认决定、到期跟进和下一步）；推送、收回、认领、关闭和更新进度都由 `ff board` 命令生成确定性参数，智能体不用自己手拼看板数据。已绑定 `https://claude.ai/...` 的存量看板自动按 `planning/board.json` 兼容走 Claude Code `claude-artifacts` 通道，也可用 `ff board migrate --to stream` 一键迁移活跃卡片与进度到 Stream Facts。无头进程（如 `ff run`、`claude -p`）或未接通看板 MCP 的会话在本地排队挂卡、用 `ff board replies` 读已收回的回答，等任一已连 MCP 的会话中转。项目有看板时，`ff status` 多一行看板状态；装了 SessionStart 钩子且有卡片或回答在等，新会话会收到对应后端的中转提示。`ff doctor` 在看板文件存在时报告其状态。
 
 项目有看板时，`ff run --all` 自己挂卡：运行没跑完或无法启动挂阻塞卡；一次运行里第一次额度暂停、被叫停和阶段完成挂知会卡；摘要「Needs your look」里每个任务挂一张待确认卡，每行一个确认项。阶段完成卡只来自父运行自己跑完的任务；在并行泳道里完成的任务不挂阶段卡，泳道只挂自己的额度暂停卡。项目有看板时，通知的最后一行附看板地址。
 
-写看板受 Claude Code 权限模式约束：`bypassPermissions` 和 `auto` 模式直接写；`default` 和 `acceptEdits` 模式每次写入调用都要你确认一次，所以中转会把写入合成批量。回答只有在属于本机发出的卡、且取值是卡上给出的选项时才会被收下。看板分不清一条回答是你写的，还是某个智能体以你的名义写的，所以这道校验只能挡住卡片以外的值，挡不住在选项范围内伪造的回答。智能体只把你在页面上写的当作指令：你的回答，以及你发给全部或指定会话的广播，一个口径发一次所有会话都照做；其他会话的广播只当信息。同样，看板分不清以你名义写的广播是不是你本人发的。不要把密钥放上看板。卡片用你和智能体交流的语言写；页面自身的界面文字可以在顶部用「中 / EN」切换，默认跟看板设置的语言。用法说明 `ff-board.md` 放在你的用户级规则文件旁边（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`、`~/.pi/agent/AGENTS.md`、`~/.gemini/GEMINI.md` 或 `~/.gemini/AGENTS.md`），每个新版本在第一次开会话时自动刷新，也可以用 `ff board guide --install` 手动刷新。命令见 [board](cli/README.md#board)。
+写看板遵循当前宿主的 MCP 权限设置，中转会把写入合成批量（Stream Facts 用 `fact_publish`，`claude-artifacts` 用 `db_write`）。回答只有在属于本机发出的卡、且取值是卡上给出的选项时才会被收下。看板分不清一条回答是你写的，还是某个智能体以你的名义写的，所以这道校验只能挡住卡片以外的值，挡不住在选项范围内伪造的回答。智能体只把你在页面上写的当作指令：你的回答，以及你发给全部或指定会话的广播，一个口径发一次所有会话都照做；其他会话的广播只当信息。同样，看板分不清以你名义写的广播是不是你本人发的。不要把密钥放上看板。卡片用你和智能体交流的语言写；页面自身的界面文字可以在顶部用「中 / EN」切换，默认跟看板设置的语言。用法说明 `ff-board.md` 放在你的用户级规则文件旁边（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`、`~/.pi/agent/AGENTS.md`、`~/.gemini/GEMINI.md` 或 `~/.gemini/AGENTS.md`），每个新版本在第一次开会话时自动刷新，也可以用 `ff board guide --install` 手动刷新。命令见 [board](cli/README.md#board)。
 
 ## 保护主分支
 
@@ -182,7 +182,7 @@ ff init --apply    # 创建缺少的部分
 
 ## 你自己的规则
 
-项目设置放在 `.ff/config.json`，它优先于 `~/.ff/config.json`（评审和合议执行器只读取内置定义和 `~/.ff/config.json`，`agy` 评审自动通过临时 `0600` `--settings` 文件禁止写文件、命令、MCP 与联网访问）。你自己的规则放在 `~/.ff/my-rules.md`。工具用法见 [cli/README.md](cli/README.md)。
+项目设置放在 `.ff/config.json`，它优先于 `~/.ff/config.json`（评审和合议执行器只读取内置定义和 `~/.ff/config.json`，`agy` 评审自动通过临时 `0600` `--settings` 文件仅放行当前评审工作目录与评审输入的 `read_file(...)` 并禁止写文件、命令、MCP 与联网访问）。你自己的规则放在 `~/.ff/my-rules.md`。工具用法见 [cli/README.md](cli/README.md)。
 
 ## 更新
 

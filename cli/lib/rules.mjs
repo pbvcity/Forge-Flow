@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const RULES_VERSION = 8;
+export const RULES_VERSION = 9;
 // What changed in each version, for an agent aligning a file written at an older one. Each change names the
 // files it applies to: project rules (init's sections) or user rules (setup's Delegation section).
 export const RULES_CHANGES = {
@@ -17,6 +17,7 @@ export const RULES_CHANGES = {
   6: { scope: 'user', text: "Board: without a board, work as before and ask in the conversation using the host's question dialog. When `ff board` prints a link, use board cards in place of in-chat question dialogs only in Claude Code interactive sessions. Share the board link so the user can find the card. On Codex, Pi, `claude -p`, and inside `ff run`, ask in the conversation. You can also queue a card for a Claude Code session to relay. To keep cards current, close handled cards and withdraw obsolete cards, including your own outdated broadcasts. Read with `ff board messages` and its `messages-read` follow-up for new broadcasts addressed to your session or to all." },
   7: { scope: 'user', text: 'Board: a question in a reply (an item marked answer first, or a note that reads as a question) is not an instruction. Check the facts, answer it on the board with `ff board answer`, keep the item open, and close the card only after the user has read the answer. In the conversation give only the board link.' },
   8: { scope: 'user', text: 'Antigravity: `~/.gemini/GEMINI.md` (or `~/.gemini/AGENTS.md`) holds the `ff-light`, `ff-standard`, and `ff-deep` session model tiers and Board section. On Antigravity, ask in the conversation using its native question dialog when no board exists or while queued board cards wait for a Claude Code session to relay.' },
+  9: { scope: 'user', text: 'Artifacts & Board: add an Artifacts section preferring Stream Facts (`fact_publish` / `fact_inspect`, grouped by `project`, updated in place on the same `fact_id`, with `.tar.gz` `upload_bundle` for pages and compressed `upload: true` media) for remote previews, galleries, and cross-turn accumulation. Set Stream Facts as the default board across all hosts connected to `stream` MCP, while keeping `claude.ai` boards compatible in Claude Code.' },
 };
 
 const markerPattern = /<!-- forge-flow rules (\d+) -->/;
