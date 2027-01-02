@@ -36,11 +36,11 @@ export function fileRulesVersion(text) {
 
 // The user rules file of each host Forge Flow runs on, whether or not it holds Forge Flow rules yet.
 export const userRulesCandidates = ({ home = homedir(), env = process.env } = {}) => [
-  { scope: 'user', path: join(home, '.claude', 'CLAUDE.md'), label: '~/.claude/CLAUDE.md' },
-  { scope: 'user', path: join(env.CODEX_HOME || join(home, '.codex'), 'AGENTS.md'), label: env.CODEX_HOME ? join(env.CODEX_HOME, 'AGENTS.md') : '~/.codex/AGENTS.md' },
-  { scope: 'user', path: join(home, '.pi', 'agent', 'AGENTS.md'), label: '~/.pi/agent/AGENTS.md' },
-  { scope: 'user', path: join(home, '.gemini', 'GEMINI.md'), label: '~/.gemini/GEMINI.md' },
-  { scope: 'user', path: join(home, '.gemini', 'AGENTS.md'), label: '~/.gemini/AGENTS.md' },
+  { scope: 'user', host: 'claude', path: join(home, '.claude', 'CLAUDE.md'), label: '~/.claude/CLAUDE.md' },
+  { scope: 'user', host: 'codex', path: join(env.CODEX_HOME || join(home, '.codex'), 'AGENTS.md'), label: env.CODEX_HOME ? join(env.CODEX_HOME, 'AGENTS.md') : '~/.codex/AGENTS.md' },
+  { scope: 'user', host: 'pi', path: join(home, '.pi', 'agent', 'AGENTS.md'), label: '~/.pi/agent/AGENTS.md' },
+  { scope: 'user', host: 'agy', path: join(home, '.gemini', 'GEMINI.md'), label: '~/.gemini/GEMINI.md' },
+  { scope: 'user', host: 'agy', path: join(home, '.gemini', 'AGENTS.md'), label: '~/.gemini/AGENTS.md' },
 ];
 
 // Existing user rules files that do not point to the board guide yet: the Board section is missing.

@@ -33,13 +33,15 @@ export function readConfig(cwd = process.cwd(), home = homedir(), warn = console
   const config = configDefaults(home);
   config.paths.temp = relative(cwd, tempDir(cwd));
   const found = [];
-  let userExecutors, userUpdate;
+  let userExecutors, userUpdate, userRoles, userAgents;
   let projectExecutors = [];
   for (const [index, path] of [join(home, '.ff/config.json'), join(cwd, '.ff/config.json')].entries()) {
     // Snapshot before project overrides; attach derived tables after merging all file keys.
     if (index === 1) {
       userExecutors = { ...config.executors };
       userUpdate = { ...config.update };
+      userRoles = { ...config.roles };
+      userAgents = { ...config.agents };
     }
     let value;
     try { value = JSON.parse(readFileSync(path, 'utf8')); found.push(path); }
@@ -72,9 +74,9 @@ export function readConfig(cwd = process.cwd(), home = homedir(), warn = console
       } else config[key] = item;
     }
   }
-  return { config: { ...config, userExecutors, userUpdate, projectExecutors }, found };
+  return { config: { ...config, userExecutors, userUpdate, userRoles, userAgents, projectExecutors }, found };
 }
-export function resolveBuilder(config, role = config.roles.builder) {
+export function resolveBuilder(config, role = config.roles.builder, modelOptions) {
   if (role === 'host') return { note: 'builder is host: run this card in a clean host sub-agent or configure roles.builder' };
   if (typeof role === 'string' && /^opencode:[^/]+\/.+$/.test(role)) {
     const model = role.slice(9);
@@ -110,7 +112,7 @@ export function resolveBuilder(config, role = config.roles.builder) {
   if (typeof role === 'string' && role.startsWith('codex:')) {
     const base = config.executors.codex;
     if (!base?.cmd) return { note: `No executor configured for builder codex` };
-    const resolved = resolveCodexModel(role.slice(6).trim());
+    const resolved = resolveCodexModel(role.slice(6).trim(), modelOptions);
     if (resolved.error) return { note: resolved.error };
     if (!/^[\w.-]+(?:\/[\w.-]+)?$/.test(resolved.slug)) return { note: `${role}: unusable model name ${JSON.stringify(resolved.slug)}` };
     // The role's model replaces any model the executor command sets.

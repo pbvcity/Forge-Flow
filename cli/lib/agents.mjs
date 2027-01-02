@@ -1,10 +1,11 @@
 // Codex cannot load agents from a plugin, so ff writes ff_review and ff_diagnose
 // into ~/.codex/agents/ itself. A marker on the first line says which version wrote
 // a file; a file without the marker belongs to the user and is never touched.
-import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readConfig } from './config.mjs';
 import { atomicWrite } from './fsx.mjs';
 
 const defaultRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -159,14 +160,225 @@ export function agentsStatus({ root = defaultRoot, home = homedir(), env = proce
 }
 
 export async function agents(args, root = defaultRoot) {
-  const apply = args.includes('--apply');
-  const unknown = args.filter(arg => arg !== '--apply');
-  if (unknown.length) throw new Error('usage: ff agents [--apply]');
+  let tiersPreset = null;
+  const unknown = [];
+  let apply = false;
+  for (const arg of args) {
+    if (arg === '--apply') apply = true;
+    else if (arg === '--tiers') tiersPreset = 'auto';
+    else if (arg === '--tiers=cost' || arg === '--tiers=quality') tiersPreset = arg.slice('--tiers='.length);
+    else unknown.push(arg);
+  }
+  if (unknown.length) throw new Error('usage: ff agents [--tiers[=cost|quality]] [--apply]');
   const version = readVersion(root);
   const result = syncAgents({ root, apply, version });
-  if (!result.codex) { console.log(`Codex is not installed (no ${dirname(result.dir)}); nothing to sync.`); return 0; }
+  if (!result.codex && !tiersPreset) { console.log(`Codex is not installed (no ${dirname(result.dir)}); nothing to sync.`); return 0; }
   for (const warning of result.warnings) console.error(`Note: ${warning}`);
   for (const row of result.rows) console.log(describeRow(row, version));
-  if (!apply && result.rows.some(row => row.action.startsWith('would'))) console.log('Preview only. Run ff agents --apply to write.');
+  let tierPreview = false;
+  if (tiersPreset) {
+    const home = homedir();
+    const { config } = readConfig(home, home, () => {});
+    const preset = tiersPreset === 'auto' ? inferTierPreset({ home, config }) : tiersPreset;
+    const tiers = syncTierAgents({ home, preset, apply });
+    for (const warning of tiers.warnings) console.error(`Note: ${warning}`);
+    for (const line of tiers.lines) console.log(line);
+    tierPreview = tiers.wouldCreate.length > 0;
+  }
+  if (!apply && (result.rows.some(row => row.action.startsWith('would')) || tierPreview)) {
+    console.log(`Preview only. Run ff agents${tiersPreset ? (tiersPreset === 'auto' ? ' --tiers' : ` --tiers=${tiersPreset}`) : ''} --apply to write.`);
+  }
   return 0;
+}
+
+const COMMON_TIER_BODY = 'Do only what the prompt asks, in the paths it names. Do not commit or push unless asked. Never print credentials. End with the result and the paths you changed.';
+const LIGHT_TIER_EXTRA = ' Read only the files and ranges the prompt names; if the task needs wide reading or judgment, stop and say it is beyond the light tier. Cite the source of each finding as file:line so the main session can check it.';
+
+export const TIER_SPECS = [
+  {
+    key: 'light',
+    description: 'Counts, file checks, list comparisons, format conversion, simple searches. Cheapest tier.',
+    body: `${COMMON_TIER_BODY}${LIGHT_TIER_EXTRA}`,
+    claude: { cost: ['haiku', 'low'], quality: ['haiku', 'medium'] },
+    codex: { cost: 'low', quality: 'medium' },
+    agy: { cost: 'flash_lite', quality: 'flash' },
+  },
+  {
+    key: 'standard',
+    description: 'Routine implementation, doc sync, summaries, reconciling sources.',
+    body: COMMON_TIER_BODY,
+    claude: { cost: ['sonnet', 'medium'], quality: ['sonnet', 'high'] },
+    codex: { cost: 'medium', quality: 'high' },
+    agy: { cost: 'flash', quality: 'pro' },
+  },
+  {
+    key: 'deep',
+    description: 'Reviews of contract or high-risk changes, root causes, specs.',
+    body: COMMON_TIER_BODY,
+    claude: { cost: ['opus', 'high'], quality: ['opus', 'xhigh'] },
+    codex: { cost: 'high', quality: 'xhigh' },
+    agy: { cost: 'pro', quality: 'pro' },
+  },
+];
+
+export function renderTierAgent(host, spec, preset = 'cost') {
+  const mode = preset === 'quality' ? 'quality' : 'cost';
+  if (host === 'agy') {
+    return [
+      '---',
+      `name: ff-${spec.key}`,
+      `description: ${spec.description}`,
+      `model: ${spec.agy[mode]}`,
+      'mainAgent: false',
+      'subagent: true',
+      '---',
+      '',
+      spec.body,
+      '',
+    ].join('\n');
+  }
+  if (host === 'claude') {
+    const [model, effort] = spec.claude[mode];
+    return [
+      '---',
+      `name: ff-${spec.key}`,
+      `description: ${spec.description}`,
+      `model: ${model}`,
+      `effort: ${effort}`,
+      '---',
+      '',
+      spec.body,
+      '',
+    ].join('\n');
+  }
+  return [
+    `name = ${tomlString(`ff_${spec.key}`)}`,
+    `description = ${tomlString(spec.description)}`,
+    `model_reasoning_effort = ${tomlString(spec.codex[mode])}`,
+    `developer_instructions = ${tomlMultiline(spec.body)}`,
+    '',
+  ].join('\n');
+}
+
+function tierHostConfigs(home = homedir(), env = process.env) {
+  const codex = codexHome(home, env);
+  return {
+    claude: {
+      roots: [join(home, '.claude')],
+      dir: join(home, '.claude', 'agents'),
+      ext: '.md',
+      tierLine: /^(?:model|effort):\s*\S/m,
+      fileFor: key => `ff-${key}.md`,
+      aliasesFor: key => [`ff-${key}.md`],
+    },
+    codex: {
+      roots: [codex],
+      dir: join(codex, 'agents'),
+      ext: '.toml',
+      tierLine: /^(?:model|model_reasoning_effort)\s*=/m,
+      fileFor: key => `ff_${key}.toml`,
+      aliasesFor: key => [`ff_${key}.toml`, `ff-${key}.toml`],
+    },
+    agy: {
+      roots: [join(home, '.gemini'), join(home, '.gemini', 'config')],
+      dir: join(home, '.gemini', 'config', 'agents'),
+      ext: '.md',
+      tierLine: /^model:\s*\S/m,
+      fileFor: key => `ff-${key}.md`,
+      aliasesFor: key => [`ff-${key}.md`],
+    },
+  };
+}
+
+export function hasAnyExistingTiers(home = homedir(), env = process.env) {
+  for (const cfg of Object.values(tierHostConfigs(home, env))) {
+    try {
+      const hit = readdirSync(cfg.dir).some(name => name.endsWith(cfg.ext) && cfg.tierLine.test(readFileSync(join(cfg.dir, name), 'utf8')));
+      if (hit) return true;
+    } catch {}
+  }
+  return false;
+}
+
+export function inferTierPreset({ home = homedir(), env = process.env, config = null } = {}) {
+  const cfgs = tierHostConfigs(home, env);
+  for (const [host, cfg] of Object.entries(cfgs)) {
+    for (const spec of TIER_SPECS) {
+      for (const name of cfg.aliasesFor(spec.key)) {
+        let text = '';
+        try { text = readFileSync(join(cfg.dir, name), 'utf8'); } catch { continue; }
+        if (host === 'agy') {
+          if (spec.key === 'light' && /^model:\s*flash\s*$/m.test(text)) return 'quality';
+          if (spec.key === 'light' && /^model:\s*flash_lite\s*$/m.test(text)) return 'cost';
+          if (spec.key === 'standard' && /^model:\s*pro\s*$/m.test(text)) return 'quality';
+          if (spec.key === 'standard' && /^model:\s*flash\s*$/m.test(text)) return 'cost';
+        } else if (host === 'claude') {
+          if (spec.key === 'light' && /^effort:\s*medium\s*$/m.test(text)) return 'quality';
+          if (spec.key === 'light' && /^effort:\s*low\s*$/m.test(text)) return 'cost';
+          if (spec.key === 'standard' && /^effort:\s*high\s*$/m.test(text)) return 'quality';
+          if (spec.key === 'deep' && /^effort:\s*xhigh\s*$/m.test(text)) return 'quality';
+        } else if (host === 'codex') {
+          if (spec.key === 'light' && /model_reasoning_effort\s*=\s*"medium"/.test(text)) return 'quality';
+          if (spec.key === 'light' && /model_reasoning_effort\s*=\s*"low"/.test(text)) return 'cost';
+          if (spec.key === 'standard' && /model_reasoning_effort\s*=\s*"high"/.test(text)) return 'quality';
+          if (spec.key === 'deep' && /model_reasoning_effort\s*=\s*"xhigh"/.test(text)) return 'quality';
+        }
+      }
+    }
+  }
+  const roleValues = Object.values(config?.userRoles ?? config?.roles ?? {}).filter(Boolean).join(' ');
+  if (/:(?:high|xhigh|max)\b|\bopus\b/i.test(roleValues)) return 'quality';
+  return 'cost';
+}
+
+export function syncTierAgents({ home = homedir(), env = process.env, hosts = null, preset = 'cost', apply = false } = {}) {
+  const cfgs = tierHostConfigs(home, env);
+  let selected = hosts ?? Object.keys(cfgs).filter(host => isDirectory(cfgs[host].roots.at(-1)));
+  const wrote = [], wouldCreate = [], lines = [], warnings = [];
+  if (env.CODEX_HOME && !isAbsolute(env.CODEX_HOME) && (!hosts || hosts.includes('codex'))) {
+    warnings.push(`CODEX_HOME is a relative path (${env.CODEX_HOME}); skipping codex session tier files`);
+    selected = selected.filter(h => h !== 'codex');
+  }
+  for (const host of selected) {
+    const cfg = cfgs[host];
+    if (!cfg) continue;
+    const linked = [...cfg.roots, cfg.dir].find(p => isLink(p));
+    if (linked) {
+      warnings.push(`${linked} is a link; skipping ${host} session tier files`);
+      continue;
+    }
+    const allKnown = new Set(TIER_SPECS.flatMap(spec => cfg.aliasesFor(spec.key)));
+    let existingEntries = [];
+    try { existingEntries = readdirSync(cfg.dir).filter(name => name.endsWith(cfg.ext)); } catch {}
+    const tierFiles = existingEntries.filter(name => {
+      try { return !isLink(join(cfg.dir, name)) && cfg.tierLine.test(readFileSync(join(cfg.dir, name), 'utf8')); }
+      catch { return false; }
+    });
+    const ffExisting = tierFiles.filter(name => allKnown.has(name));
+    const customExisting = tierFiles.filter(name => !allKnown.has(name));
+    if (customExisting.length > 0 && ffExisting.length === 0) {
+      lines.push(`${host} tiers (${cfg.dir}): kept (${customExisting.length} existing tier ${customExisting.length === 1 ? 'file' : 'files'})`);
+      continue;
+    }
+    for (const spec of TIER_SPECS) {
+      const existingAlias = cfg.aliasesFor(spec.key).find(name => {
+        const p = join(cfg.dir, name);
+        return isLink(p) || existsSync(p);
+      });
+      if (existingAlias) {
+        lines.push(`${join(cfg.dir, existingAlias)}: kept`);
+        continue;
+      }
+      const target = join(cfg.dir, cfg.fileFor(spec.key));
+      if (apply) {
+        atomicWrite(target, renderTierAgent(host, spec, preset), 0o644);
+        wrote.push(target);
+        lines.push(`wrote ${target} (${preset})`);
+      } else {
+        wouldCreate.push(target);
+        lines.push(`${target}: would create (${preset})`);
+      }
+    }
+  }
+  return { preset, wrote, wouldCreate, lines, warnings };
 }

@@ -51,13 +51,13 @@ function caches(home, env) {
 }
 
 // Merges the caches into the record and returns every known slug with the caches it came from.
-export function knownModels({ home = homedir(), env = process.env } = {}) {
+export function knownModels({ home = homedir(), env = process.env, persist = true } = {}) {
   const found = caches(home, env);
   const recorded = readJson(seenFile(home))?.slugs;
   const slugs = new Set(Array.isArray(recorded) ? recorded.filter(slug => typeof slug === 'string') : []);
   const before = slugs.size;
   for (const cache of found) for (const slug of cache.slugs) slugs.add(slug);
-  if (slugs.size !== before) {
+  if (persist && slugs.size !== before) {
     try { atomicWrite(seenFile(home), `${JSON.stringify({ updatedAt: new Date().toISOString(), slugs: [...slugs].sort() }, null, 2)}\n`); } catch {}
   }
   return { slugs: [...slugs], caches: found };

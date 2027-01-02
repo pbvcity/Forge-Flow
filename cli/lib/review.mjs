@@ -196,9 +196,9 @@ export const piReviewArgs = ['--no-extensions', '-e', piGitReadExtension, '--too
 export const noRestrictedNote = 'claude has no --restricted; reviewed with read-only file tools only';
 const restrictedUnsupported = stderr => /unknown option[^\n]*--restricted|--restricted[^\n]*(?:unknown|unrecognized|not recognized|invalid)/i.test(stderr);
 
-export function resolveReviewer(config, member, { quiet = false, legacyClaude = false, cwd = process.cwd(), readPaths = [] } = {}) {
+export function resolveReviewer(config, member, { quiet = false, legacyClaude = false, cwd = process.cwd(), readPaths = [], home = homedir(), env: sourceEnv = process.env, persist = true } = {}) {
   if (!member || member === 'host') return { note: 'Use a clean read-only host sub-agent for this reviewer.' };
-  const resolved = resolveBuilder({ ...config, executors: config.userExecutors ?? builtInExecutors }, member);
+  const resolved = resolveBuilder({ ...config, executors: config.userExecutors ?? builtInExecutors }, member, { home, env: sourceEnv, persist });
   if (!resolved.cmd) return { note: config.projectExecutors?.includes(member)
     ? `executor ${member} is defined in the project's .ff/config.json; reviewers only run executors from ~/.ff/config.json. Move it there to use it.`
     : `No executor configured for reviewer ${member}` };
@@ -227,7 +227,7 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
   }
   else if (/^claude(?:\.(?:cmd|exe|bat))?$/i.test(basename(template.command))) {
     const { kept, settings: executorSettings } = claudeExecutorArgs(template.args);
-    const choice = claudeReviewSettings({ executorSettings, cwd });
+    const choice = claudeReviewSettings({ executorSettings, cwd, env: sourceEnv, home });
     if (choice.error) return { note: `${member}: ${choice.error}` };
     template.args = kept;
     const has = flag => kept.some(arg => arg === flag || arg.startsWith(`${flag}=`));
@@ -248,7 +248,7 @@ export function resolveReviewer(config, member, { quiet = false, legacyClaude = 
     if (argv[i] === '--model' || argv[i] === '-m') model = argv[++i];
     else if (typeof argv[i] === 'string' && argv[i].startsWith('--model=')) model = argv[i].slice(8);
   }
-  const env = member.startsWith('opencode:') ? { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { 'ff-review': {
+  const env = member.startsWith('opencode:') ? { ...sourceEnv, OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { 'ff-review': {
     description: 'Read-only Forge Flow reviewer', mode: 'primary',
     permission: { '*': 'deny', read: 'allow', grep: 'allow', glob: 'allow', list: 'allow' },
   } } }) } : undefined;
